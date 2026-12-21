@@ -309,16 +309,22 @@ public enum LayoutEngine {
         folderID: UUID,
         appID: String,
         toIndex targetIndex: Int,
+        visibleIDs: Set<String>? = nil,
         now: Date = Date()
     ) -> Layout {
         var result = layout
         for p in result.pages.indices {
             for i in result.pages[p].indices {
                 if case .folder(var folder) = result.pages[p][i], folder.id == folderID {
-                    guard let fromIdx = folder.appIDs.firstIndex(of: appID) else { return layout }
-                    folder.appIDs.remove(at: fromIdx)
-                    let clamped = min(max(0, targetIndex), folder.appIDs.count)
-                    folder.appIDs.insert(appID, at: clamped)
+                    // 隐藏和暂时未加载的应用保留原位，只在可见格位间移动。
+                    let slots = folder.appIDs.indices.filter { visibleIDs?.contains(folder.appIDs[$0]) ?? true }
+                    var ordered = slots.map { folder.appIDs[$0] }
+                    guard let from = ordered.firstIndex(of: appID) else { return layout }
+                    let to = min(max(0, targetIndex), ordered.count - 1)
+                    guard from != to else { return layout }
+                    ordered.remove(at: from)
+                    ordered.insert(appID, at: to)
+                    for (slot, id) in zip(slots, ordered) { folder.appIDs[slot] = id }
                     folder.updatedAt = now
                     result.pages[p][i] = .folder(folder)
                     result.updatedAt = now

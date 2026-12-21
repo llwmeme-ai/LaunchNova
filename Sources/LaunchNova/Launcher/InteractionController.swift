@@ -2,6 +2,19 @@ import AppKit
 import SwiftUI
 import LaunchNovaCore
 
+/// 进入主网格后继续使用提起时的图标尺寸和抓取位置，避免在面板边缘跳动。
+struct FolderDrag: Equatable {
+    let id: UUID
+    let appID: String
+    let metrics: FolderPanelMetrics
+    let grabOffset: CGSize
+    let visibleIDs: Set<String>
+    let sourceIndex: Int
+    var targetIndex: Int
+    var scrollOffset: CGFloat
+    var inside = true
+}
+
 /// 拖拽会话状态（供 SwiftUI 渲染跟手图标、原位虚影和目标文件夹高亮）
 struct DragSessionState: Equatable {
     let itemIDs: [String]
@@ -9,7 +22,16 @@ struct DragSessionState: Equatable {
     let startPoint: CGPoint
     var currentPoint: CGPoint
     var dropFolderTargetID: String?
-    let sourceFolderID: UUID?
+    var folder: FolderDrag?
+    var previewCenter: CGPoint {
+        guard let offset = folder?.grabOffset else { return currentPoint }
+        return CGPoint(x: currentPoint.x + offset.width, y: currentPoint.y + offset.height)
+    }
+    var folderTileOffset: CGSize? {
+        guard let folder, folder.inside else { return nil }
+        let slot = folder.metrics.center(of: folder.targetIndex, scrollOffset: folder.scrollOffset)
+        return CGSize(width: previewCenter.x - slot.x, height: previewCenter.y - slot.y)
+    }
     let sourcePage: Int
     let layoutRevision: Int
 }
@@ -43,7 +65,7 @@ final class InteractionController {
     private var mouseDownItem: LayoutItem?
     private var mouseDownModifiers: NSEvent.ModifierFlags = []
     private var didStartDrag: Bool { viewModel.dragSession != nil }
-    var isDraggingFromFolder: Bool { viewModel.dragSession?.sourceFolderID != nil }
+    var isDraggingFromFolder: Bool { viewModel.dragSession?.folder != nil }
     var needsPanelDragEvents: Bool {
         isDraggingFromFolder || (didStartDrag && viewModel.preferences.displayMode != .fullScreenPaged)
     }
@@ -159,6 +181,7 @@ final class InteractionController {
     // MARK: - 鼠标拖拽
 
     func handleMouseDragged(at point: CGPoint, modifiers: NSEvent.ModifierFlags) {
+        if updateFolderDrag(at: point) { return }
         guard !viewModel.isSearching, viewModel.openFolderID == nil else { return }
         guard let start = mouseDownPoint else { return }
 
@@ -211,7 +234,7 @@ final class InteractionController {
                 startPoint: start,
                 currentPoint: point,
                 dropFolderTargetID: nil,
-                sourceFolderID: nil,
+                folder: nil,
                 sourcePage: viewModel.currentPage,
                 layoutRevision: viewModel.library.layoutRevision
             )
@@ -234,6 +257,14 @@ final class InteractionController {
     func handleMouseUp(at point: CGPoint, modifiers: NSEvent.ModifierFlags) {
         defer { resetPointerInteraction() }
 
+        // 松手前再命中一次，快速跨格或恰好越过面板时，落点以松手事件为准。
+        if updateFolderDrag(at: point) {
+            if let preview = viewModel.dragPreviewLayout, viewModel.dragSession?.folder?.inside == true {
+                viewModel.applyLayoutChange(preview)
+            }
+            return
+        }
+
         guard !viewModel.isSearching, viewModel.openFolderID == nil else { return }
 
         // 1. 结束框选
@@ -255,14 +286,11 @@ final class InteractionController {
             if let targetID = session.dropFolderTargetID {
                 // 拖回原文件夹相当于取消；丢弃经过其他格子时的临时重排。
                 final = original
-                if let source = session.sourceFolderID {
-                    guard targetID != "folder:\(source.uuidString)",
-                          let appID = original.folder(withID: source)?.appIDs.first(where: {
-                              LayoutItem.app($0).id == session.leadItemID
-                          }) else { return }
+                if let source = session.folder {
+                    guard targetID != "folder:\(source.id.uuidString)" else { return }
                     // 临时放在末页之后，合并时移除，避免挤走原有满页中的其他条目。
                     final = LayoutEngine.removeFromFolder(
-                        original, appID: appID, folderID: source,
+                        original, appID: source.appID, folderID: source.id,
                         toPage: original.pages.count, index: 0, capacity: viewModel.preferences.pageCapacity
                     )
                 }
@@ -323,44 +351,77 @@ final class InteractionController {
         }
     }
 
-    // MARK: - 从打开的文件夹中拖出到主网格
+    // MARK: - 文件夹内排序与拖出
 
-    /// 当用户从展开的文件夹中把某个应用拖出文件夹面板边界时调用，关闭文件夹并无缝衔接主网格拖拽
-    func beginExternalDragFromFolder(appID: String, folderID: UUID, at point: CGPoint) {
-        guard !didStartDrag, viewModel.openFolderID == folderID,
+    func beginFolderDrag(appID: String, folderID: UUID, from start: CGPoint, at point: CGPoint,
+                         metrics: FolderPanelMetrics, visibleIDs: [String], scrollOffset: CGFloat) {
+        guard !didStartDrag, viewModel.openFolderID == folderID, !viewModel.isSearching,
+              let index = visibleIDs.firstIndex(of: appID),
               viewModel.library.layout.folder(withID: folderID)?.appIDs.contains(appID) == true else { return }
         guard viewModel.preferences.sortMode == .custom else {
             viewModel.showToast(L("launcher.drag_only_custom"))
             return
         }
         viewModel.commitFolderTitle(for: folderID)
-        let original = viewModel.library.layout
-        let removed = LayoutEngine.removeFromFolder(
-            original,
-            appID: appID,
-            folderID: folderID,
-            toPage: viewModel.currentPage,
-            index: currentPageItems().count,
-            capacity: viewModel.preferences.pageCapacity,
-            isVisibleIndex: true
-        )
         cancelAllTimers()
-        viewModel.dragPreviewLayout = removed
-        viewModel.dismissOpenFolderImmediately()
-
-        mouseDownPoint = point
+        let center = metrics.center(of: index, scrollOffset: scrollOffset)
+        let origin = FolderDrag(
+            id: folderID, appID: appID, metrics: metrics,
+            grabOffset: CGSize(width: center.x - start.x, height: center.y - start.y),
+            visibleIDs: Set(visibleIDs), sourceIndex: index, targetIndex: index, scrollOffset: scrollOffset
+        )
+        mouseDownPoint = start
         mouseDownItem = .app(appID)
+        mouseDownModifiers = []
+        let itemID = LayoutItem.app(appID).id
         viewModel.dragSession = DragSessionState(
-            itemIDs: ["app:\(appID)"],
-            leadItemID: "app:\(appID)",
-            startPoint: point,
-            currentPoint: point,
-            dropFolderTargetID: nil,
-            sourceFolderID: folderID,
-            sourcePage: viewModel.currentPage,
+            itemIDs: [itemID], leadItemID: itemID, startPoint: start, currentPoint: point,
+            dropFolderTargetID: nil, folder: origin, sourcePage: viewModel.currentPage,
             layoutRevision: viewModel.library.layoutRevision
         )
         handleMouseDragged(at: point, modifiers: [])
+    }
+
+    func folderDidScroll(_ folderID: UUID, to offset: CGFloat) {
+        guard let session = viewModel.dragSession, let folder = session.folder, folder.inside,
+              folder.id == folderID, folder.scrollOffset != offset else { return }
+        _ = updateFolderDrag(at: session.currentPoint, scrollOffset: offset)
+    }
+
+    /// 文件夹内只预览，每次从原顺序计算，避免反复经过相同格位时累积偏移。
+    /// 返回 false 表示本次事件应由主网格继续处理。
+    private func updateFolderDrag(at point: CGPoint, scrollOffset: CGFloat? = nil) -> Bool {
+        guard var session = viewModel.dragSession, var folder = session.folder, folder.inside else { return false }
+        guard session.layoutRevision == viewModel.library.layoutRevision,
+              viewModel.preferences.sortMode == .custom, viewModel.openFolderID == folder.id else {
+            cancelPointerInteraction()
+            return true
+        }
+        session.currentPoint = point
+        let original = viewModel.library.layout
+        if !folder.metrics.panelRect.insetBy(dx: -10, dy: -10).contains(point) {
+            folder.inside = false
+            session.folder = folder
+            viewModel.dragSession = session
+            viewModel.dragPreviewLayout = LayoutEngine.removeFromFolder(
+                original, appID: folder.appID, folderID: folder.id, toPage: viewModel.currentPage,
+                index: currentPageItems().count, capacity: viewModel.preferences.pageCapacity, isVisibleIndex: true
+            )
+            viewModel.dismissOpenFolderImmediately()
+            return false
+        }
+        if let scrollOffset { folder.scrollOffset = scrollOffset }
+        let index = folder.metrics.index(at: point, scrollOffset: folder.scrollOffset)
+        let changed = index != folder.targetIndex
+        folder.targetIndex = index
+        session.folder = folder
+        viewModel.dragSession = session
+        if changed {
+            viewModel.dragPreviewLayout = index == folder.sourceIndex ? nil : LayoutEngine.reorderInsideFolder(
+                original, folderID: folder.id, appID: folder.appID, toIndex: index, visibleIDs: folder.visibleIDs
+            )
+        }
+        return true
     }
 
     /// Esc、窗口失焦或异常中断时放弃拖拽预览，不污染磁盘布局和撤销历史。

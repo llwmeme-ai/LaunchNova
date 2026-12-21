@@ -28,6 +28,134 @@ final class FolderInteractionTests: XCTestCase {
         return InteractionController(viewModel: model)
     }
 
+    private func panel(_ count: Int) -> FolderPanelMetrics {
+        FolderPanelMetrics(container: CGSize(width: 1440, height: 900), appCount: count,
+                           iconSize: 96, labelSize: 14, showLabels: true)
+    }
+
+    @MainActor
+    private func dragOutside(_ controller: InteractionController, appID: String, folderID: UUID, at point: CGPoint) {
+        let ids = controller.viewModel.library.layout.folder(withID: folderID)?.appIDs ?? []
+        let metrics = panel(ids.count)
+        let start = metrics.center(of: ids.firstIndex(of: appID) ?? 0, scrollOffset: 0)
+        controller.beginFolderDrag(appID: appID, folderID: folderID, from: start, at: point,
+                                   metrics: metrics, visibleIDs: ids, scrollOffset: 0)
+    }
+
+    @MainActor
+    func testLiftFollowsGrabPointAndReordersOnceInEveryMode() async throws {
+        for mode in DisplayMode.allCases {
+            let controller = try makeController(mode: mode)
+            let model = controller.viewModel
+            let original = model.library.layout
+            let metrics = panel(2)
+            let center = metrics.center(of: 0, scrollOffset: 0)
+            let start = CGPoint(x: center.x + 12, y: center.y - 15)
+            let point = CGPoint(x: start.x + 20, y: start.y + 5)
+            let target = metrics.center(of: 1, scrollOffset: 0)
+            controller.beginFolderDrag(appID: "A", folderID: source.id, from: start, at: point,
+                                       metrics: metrics, visibleIDs: source.appIDs, scrollOffset: 0)
+            XCTAssertTrue(controller.needsPanelDragEvents)
+            XCTAssertEqual(model.dragSession?.previewCenter, CGPoint(x: center.x + 20, y: center.y + 5))
+            XCTAssertNil(model.dragPreviewLayout)
+            controller.handleMouseDragged(at: target, modifiers: [])
+            XCTAssertEqual(model.displayedFolder(withID: source.id)?.appIDs, ["B", "A"])
+            XCTAssertEqual(model.library.persistence.loadLayout(), original)
+            XCTAssertFalse(model.canUndo)
+            controller.handleMouseUp(at: target, modifiers: [])
+            controller.handleMouseUp(at: target, modifiers: [])
+            XCTAssertEqual(model.undoStack, [original])
+            XCTAssertNil(model.dragSession)
+            XCTAssertNil(model.dragPreviewLayout)
+            XCTAssertEqual(model.openFolderID, source.id)
+            XCTAssertEqual(model.library.persistence.loadLayout()?.folder(withID: source.id)?.appIDs, ["B", "A"])
+            model.undo()
+            XCTAssertEqual(model.library.layout, original)
+            model.redo()
+            XCTAssertEqual(model.displayedFolder(withID: source.id)?.appIDs, ["B", "A"])
+        }
+    }
+
+    @MainActor
+    func testCancelReturnToOriginAndStaleFolderPreviewDoNotSave() async throws {
+        let controller = try makeController()
+        let model = controller.viewModel
+        let metrics = panel(2)
+        let original = model.library.layout
+        let start = metrics.center(of: 0, scrollOffset: 0)
+        let end = metrics.center(of: 1, scrollOffset: 0)
+        for scenario in 0...2 {
+            controller.beginFolderDrag(appID: "A", folderID: source.id, from: start, at: end,
+                                       metrics: metrics, visibleIDs: source.appIDs, scrollOffset: 0)
+            XCTAssertNotNil(model.dragPreviewLayout)
+            switch scenario {
+            case 0: controller.cancelPointerInteraction()
+            case 1: controller.handleMouseUp(at: start, modifiers: [])
+            default: model.library.commitLayout(LayoutEngine.renameFolder(original, folderID: other.id, name: "其他"))
+            }
+            controller.handleMouseUp(at: end, modifiers: [])
+            XCTAssertNil(model.dragSession)
+            XCTAssertNil(model.dragPreviewLayout)
+            XCTAssertFalse(model.canUndo)
+            XCTAssertEqual(model.library.persistence.loadLayout()?.folder(withID: source.id)?.appIDs, ["A", "B"])
+        }
+        XCTAssertEqual(model.library.layout.folder(withID: other.id)?.name, "其他")
+    }
+
+    @MainActor
+    func testFolderScrollMovesDropSlotWithoutMovingLiftedIconOrHiddenApps() async throws {
+        let controller = try makeController()
+        let model = controller.viewModel
+        let ids = (0..<19).map { "app-\($0)" }
+        var folder = source
+        folder.appIDs = ids
+        folder.appIDs.insert("隐藏", at: 1)
+        let layout = LayoutEngine.setHidden(Layout(pages: [[.folder(folder)]]), appIDs: ["隐藏"], hidden: true, capacity: 35)
+        model.applyLayoutChange(layout, recordUndo: false)
+        let metrics = panel(ids.count)
+        let start = metrics.center(of: 0, scrollOffset: 0)
+        let end = metrics.center(of: 18, scrollOffset: metrics.maxScroll)
+        controller.beginFolderDrag(appID: ids[0], folderID: source.id, from: start, at: end,
+                                   metrics: metrics, visibleIDs: ids, scrollOffset: 0)
+        let before = model.dragSession?.folder?.targetIndex
+        controller.folderDidScroll(other.id, to: metrics.maxScroll)
+        XCTAssertEqual(model.dragSession?.folder?.targetIndex, before)
+        controller.folderDidScroll(source.id, to: metrics.maxScroll)
+        XCTAssertEqual(model.dragSession?.folder?.targetIndex, 18)
+        XCTAssertEqual(model.dragSession?.previewCenter, end)
+        XCTAssertEqual(model.dragSession?.folderTileOffset, .zero)
+        XCTAssertEqual(model.library.layout, layout)
+        controller.handleMouseUp(at: end, modifiers: [])
+        let saved = try XCTUnwrap(model.library.layout.folder(withID: source.id))
+        XCTAssertEqual(saved.appIDs[1], "隐藏")
+        XCTAssertEqual(model.library.layout.visibleAppIDs(in: saved), Array(ids.dropFirst()) + [ids[0]])
+        XCTAssertEqual(model.undoStack, [layout])
+    }
+
+    @MainActor
+    func testMovingAcrossBoundaryDoesNotCommitInternalPreview() async throws {
+        let controller = try makeController()
+        let model = controller.viewModel
+        let original = model.library.layout
+        let metrics = panel(2)
+        let start = metrics.center(of: 0, scrollOffset: 0)
+        controller.beginFolderDrag(appID: "A", folderID: source.id, from: start,
+                                   at: metrics.center(of: 1, scrollOffset: 0),
+                                   metrics: metrics, visibleIDs: source.appIDs, scrollOffset: 0)
+        XCTAssertEqual(model.displayedFolder(withID: source.id)?.appIDs, ["B", "A"])
+        controller.handleMouseDragged(at: blank, modifiers: [])
+        XCTAssertEqual(model.dragSession?.previewCenter, blank)
+        XCTAssertEqual(model.dragSession?.startPoint, start)
+        XCTAssertEqual(model.dragSession?.folder?.inside, false)
+        XCTAssertNil(model.openFolderID)
+        XCTAssertEqual(model.library.layout, original)
+        controller.handleMouseUp(at: controller.currentMetrics.iconCenter(forIndex: 1), modifiers: [])
+        XCTAssertEqual(model.library.layout.folder(withID: other.id)?.appIDs, ["C", "A"])
+        XCTAssertEqual(model.undoStack, [original])
+        model.undo()
+        XCTAssertEqual(model.library.layout, original)
+    }
+
     @MainActor
     func testMenuMoveFromGridPersistsAndUndoesOnce() async throws {
         for mode in DisplayMode.allCases {
@@ -131,7 +259,7 @@ final class FolderInteractionTests: XCTestCase {
             let original = model.library.layout
             let store = model.library.persistence
             _ = model.displayPages
-            controller.beginExternalDragFromFolder(appID: "A", folderID: source.id, at: blank)
+            dragOutside(controller, appID: "A", folderID: source.id, at: blank)
             XCTAssertTrue(controller.isDraggingFromFolder)
             XCTAssertNil(model.openFolderID)
             XCTAssertEqual(model.displayPages[0].last, .app("A"))
@@ -140,7 +268,7 @@ final class FolderInteractionTests: XCTestCase {
             XCTAssertFalse(model.canUndo)
 
             // 旧视图的重复回调与重复松手不能覆盖起始布局或多压一次撤销栈。
-            controller.beginExternalDragFromFolder(appID: "B", folderID: source.id, at: blank)
+            dragOutside(controller, appID: "B", folderID: source.id, at: blank)
             controller.handleMouseUp(at: blank, modifiers: [])
             controller.handleMouseUp(at: blank, modifiers: [])
             XCTAssertNil(model.dragSession)
@@ -160,7 +288,7 @@ final class FolderInteractionTests: XCTestCase {
         let controller = try makeController()
         let model = controller.viewModel
         let original = model.library.layout
-        controller.beginExternalDragFromFolder(appID: "A", folderID: source.id, at: blank)
+        dragOutside(controller, appID: "A", folderID: source.id, at: blank)
         controller.cancelPointerInteraction()
         controller.handleMouseUp(at: blank, modifiers: [])
         XCTAssertNil(model.dragSession)
@@ -175,7 +303,7 @@ final class FolderInteractionTests: XCTestCase {
         let controller = try makeController()
         let model = controller.viewModel
         model.openFolder(other.id, from: nil)
-        controller.beginExternalDragFromFolder(appID: "C", folderID: other.id, at: blank)
+        dragOutside(controller, appID: "C", folderID: other.id, at: blank)
         controller.handleMouseUp(at: blank, modifiers: [])
         XCTAssertNil(model.library.layout.folder(withID: other.id))
         XCTAssertEqual(model.library.layout.pages[0].last, .app("C"))
@@ -193,7 +321,7 @@ final class FolderInteractionTests: XCTestCase {
         let controller = try makeController()
         let model = controller.viewModel
         model.openFolder(other.id, from: nil)
-        controller.beginExternalDragFromFolder(appID: "C", folderID: other.id, at: blank)
+        dragOutside(controller, appID: "C", folderID: other.id, at: blank)
         controller.handleMouseUp(at: blank, modifiers: [])
         model.undo()
         model.openFolder(other.id, from: nil)
@@ -210,7 +338,7 @@ final class FolderInteractionTests: XCTestCase {
         let model = controller.viewModel
         let original = model.library.layout
         model.preferences.sortMode = .name
-        controller.beginExternalDragFromFolder(appID: "A", folderID: source.id, at: blank)
+        dragOutside(controller, appID: "A", folderID: source.id, at: blank)
         XCTAssertEqual(model.openFolderID, source.id)
         XCTAssertNil(model.dragSession)
         XCTAssertNil(model.dragPreviewLayout)
@@ -222,7 +350,7 @@ final class FolderInteractionTests: XCTestCase {
     func testStaleDragCannotOverwriteAnotherChange() async throws {
         let controller = try makeController()
         let model = controller.viewModel
-        controller.beginExternalDragFromFolder(appID: "A", folderID: source.id, at: blank)
+        dragOutside(controller, appID: "A", folderID: source.id, at: blank)
         let updated = LayoutEngine.renameFolder(model.library.layout, folderID: other.id, name: "新标题")
         model.library.commitLayout(updated)
         controller.handleMouseUp(at: blank, modifiers: [])
@@ -237,7 +365,7 @@ final class FolderInteractionTests: XCTestCase {
         let controller = try makeController()
         let model = controller.viewModel
         model.editFolderTitle("新工具", for: source.id)
-        controller.beginExternalDragFromFolder(appID: "A", folderID: source.id, at: blank)
+        dragOutside(controller, appID: "A", folderID: source.id, at: blank)
         controller.handleMouseUp(at: blank, modifiers: [])
         model.openFolder(other.id, from: nil)
         model.editFolderTitle("旧回调", for: source.id)
@@ -318,7 +446,7 @@ final class FolderInteractionTests: XCTestCase {
         let controller = try makeController()
         let model = controller.viewModel
         let original = model.library.layout
-        controller.beginExternalDragFromFolder(appID: "A", folderID: source.id, at: blank)
+        dragOutside(controller, appID: "A", folderID: source.id, at: blank)
         let target = controller.currentMetrics.iconCenter(forIndex: 1)
         controller.handleMouseUp(at: target, modifiers: [])
         XCTAssertEqual(model.library.layout.folder(withID: source.id)?.appIDs, ["B"])
@@ -380,7 +508,7 @@ final class FolderInteractionTests: XCTestCase {
         let controller = try makeController()
         let model = controller.viewModel
         let initial = model.library.layout
-        controller.beginExternalDragFromFolder(appID: "A", folderID: source.id, at: blank)
+        dragOutside(controller, appID: "A", folderID: source.id, at: blank)
         controller.handleMouseUp(at: controller.currentMetrics.iconCenter(forIndex: 0), modifiers: [])
         XCTAssertEqual(model.library.layout, initial)
         XCTAssertFalse(model.canUndo)

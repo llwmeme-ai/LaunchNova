@@ -11,6 +11,7 @@ struct AppTileView: View {
     let maxLabelWidth: CGFloat
     let labelFontSize: CGFloat
     let showLabel: Bool
+    let hideLabelDuringDrag: Bool
     let isRunning: Bool
     let isNew: Bool
     let isHovered: Bool
@@ -28,6 +29,7 @@ struct AppTileView: View {
         maxLabelWidth: CGFloat? = nil,
         labelFontSize: CGFloat,
         showLabel: Bool,
+        hideLabelDuringDrag: Bool = false,
         isRunning: Bool,
         isNew: Bool,
         isHovered: Bool,
@@ -44,6 +46,7 @@ struct AppTileView: View {
         self.maxLabelWidth = maxLabelWidth ?? max(iconSize + 56, 152)
         self.labelFontSize = labelFontSize
         self.showLabel = showLabel
+        self.hideLabelDuringDrag = hideLabelDuringDrag
         self.isRunning = isRunning
         self.isNew = isNew
         self.isHovered = isHovered
@@ -126,6 +129,8 @@ struct AppTileView: View {
                         .novaTileLabel(size: labelFontSize)
                 }
                 .frame(maxWidth: tileWidth)
+                // 保留文字占用的高度，提起时只显示图标，抓取位置不会随标签消失而偏移。
+                .opacity(hideLabelDuringDrag ? 0 : 1)
             }
 
             // 运行状态极克制小圆点（预留固定高度避免图标上下抖动）

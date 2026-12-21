@@ -6,12 +6,13 @@ struct DragOverlayView: View {
     let session: DragSessionState
     let viewModel: LauncherViewModel
     let iconSize: CGFloat
+    @State private var lifted = false
 
     var body: some View {
         let count = session.itemIDs.count
         ZStack(alignment: .topTrailing) {
             previewContent
-                .scaleEffect(session.dropFolderTargetID == nil ? 1.08 : 0.72)
+                .scaleEffect(session.dropFolderTargetID == nil ? (lifted ? 1.08 : 1) : 0.72)
                 .opacity(session.dropFolderTargetID == nil ? 1 : 0.8)
                 .animation(DesignSystem.Motion.quick, value: session.dropFolderTargetID)
                 .shadow(color: DesignSystem.Palette.panelShadow, radius: 18, x: 0, y: 10)
@@ -27,8 +28,14 @@ struct DragOverlayView: View {
                     .offset(x: 8, y: -8)
             }
         }
-        .position(x: session.currentPoint.x, y: session.currentPoint.y)
+        .onAppear {
+            withAnimation(DesignSystem.Motion.scaled(DesignSystem.Motion.quick, speed: viewModel.preferences.animationSpeed)) {
+                lifted = true
+            }
+        }
+        .position(session.previewCenter)
         .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     @ViewBuilder
@@ -42,9 +49,11 @@ struct DragOverlayView: View {
                         app: app,
                         displayName: layout.displayName(for: app),
                         customIconFile: layout.customizations[appID]?.customIconFile,
-                        iconSize: iconSize,
+                        iconSize: session.folder?.metrics.iconSize ?? iconSize,
+                        maxLabelWidth: session.folder.map { $0.metrics.cellWidth - 12 },
                         labelFontSize: CGFloat(viewModel.preferences.labelFontSize),
                         showLabel: viewModel.preferences.showLabels,
+                        hideLabelDuringDrag: session.folder != nil,
                         isRunning: false,
                         isNew: false,
                         isHovered: false,
@@ -75,6 +84,7 @@ struct DragOverlayView: View {
     }
 
     private func findItem(id: String) -> LayoutItem? {
+        if let folder = session.folder { return .app(folder.appID) }
         let layout = viewModel.dragPreviewLayout ?? viewModel.library.layout
         for page in layout.pages {
             if let hit = page.first(where: { $0.id == id }) {

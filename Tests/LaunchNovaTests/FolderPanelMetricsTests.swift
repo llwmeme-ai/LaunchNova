@@ -34,6 +34,24 @@ final class FolderPanelMetricsTests: XCTestCase {
         XCTAssertEqual(overflowing.panelRect, metrics(66).panelRect)
     }
 
+    func testDropSlotsMatchCenteredRowsAndScrolledPartialLastRow() {
+        for count in [1, 2, 3, 4, 5, 8, 12, 13, 19, 66] {
+            let m = metrics(count)
+            for index in 0..<count {
+                let offset = min(m.maxScroll, CGFloat(index / 4) * (m.rowHeight + FolderPanelMetrics.rowSpacing))
+                let center = m.center(of: index, scrollOffset: offset)
+                XCTAssertEqual(m.index(at: center, scrollOffset: offset), index)
+                XCTAssertEqual(m.scrollDirection(at: center), 0)
+            }
+            let last = m.center(of: count - 1, scrollOffset: m.maxScroll)
+            let right = CGPoint(x: m.panelRect.maxX - 5, y: last.y)
+            XCTAssertEqual(m.index(at: right, scrollOffset: m.maxScroll), count - 1)
+            XCTAssertEqual(m.scrollDirection(at: CGPoint(x: last.x, y: m.panelRect.maxY - 2)), m.canScroll ? 1 : 0)
+            XCTAssertEqual(m.scrollDirection(at: CGPoint(x: last.x, y: m.panelRect.minY + 2)), m.canScroll ? -1 : 0)
+            XCTAssertEqual(m.scrollDirection(at: nil), 0)
+        }
+    }
+
     func testGridAndDragBoundsStayAlignedAcrossSizes() {
         for container in [screen, CGSize(width: 980, height: 690), CGSize(width: 800, height: 480)] {
             for showLabels in [true, false] {

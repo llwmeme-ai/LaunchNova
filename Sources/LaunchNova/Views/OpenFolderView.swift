@@ -12,6 +12,8 @@ struct OpenFolderView: View {
     let containerSize: CGSize
 
     @FocusState private var isTitleFocused: Bool
+    @State private var scrollPosition = ScrollPosition(edge: .top)
+    @State private var scrollOffset: CGFloat = 0
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     private var visibleApps: [AppRecord] {
@@ -58,6 +60,7 @@ struct OpenFolderView: View {
 
     var body: some View {
         let apps = visibleApps
+        let visibleIDs = apps.map(\.id)
         let metrics = FolderPanelMetrics(
             container: containerSize, appCount: apps.count,
             iconSize: CGFloat(viewModel.preferences.iconSize),
@@ -66,6 +69,9 @@ struct OpenFolderView: View {
         )
         let column = GridItem(.fixed(metrics.cellWidth), spacing: FolderPanelMetrics.columnSpacing)
         let columns = min(FolderPanelMetrics.columns, max(1, apps.count))
+        let drag = viewModel.dragSession
+        let liftedID = drag?.folder?.id == folder.id ? drag?.folder?.appID : nil
+        let direction = metrics.scrollDirection(at: liftedID == nil ? nil : drag?.currentPoint)
 
         // 计算从被点击文件夹中心到屏幕中心的起点偏移量
         let origin = viewModel.openFolderOrigin ?? CGPoint(x: containerSize.width / 2, y: containerSize.height / 2)
@@ -100,19 +106,39 @@ struct OpenFolderView: View {
                             FolderInnerAppCell(
                                 app: app,
                                 folder: folder,
-                                panelRect: metrics.panelRect,
-                                iconSize: metrics.iconSize,
-                                labelMaxW: metrics.cellWidth - 12,
+                                metrics: metrics,
+                                visibleIDs: visibleIDs,
+                                scrollOffset: scrollOffset,
+                                liftOffset: liftedID == app.id ? drag?.folderTileOffset : nil,
                                 viewModel: viewModel,
                                 interaction: interaction
                             )
                             .frame(height: metrics.rowHeight)
                         }
                     }
+                    .animation(DesignSystem.Motion.scaled(DesignSystem.Motion.quick, speed: viewModel.preferences.animationSpeed),
+                               value: visibleIDs)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, FolderPanelMetrics.gridInset)
                 }
                 .scrollBounceBehavior(.basedOnSize)
+                .scrollPosition($scrollPosition)
+                .onScrollGeometryChange(for: CGFloat.self) { $0.visibleRect.minY } action: { _, y in
+                    scrollOffset = y
+                    interaction.folderDidScroll(folder.id, to: y)
+                }
+                .task(id: direction) {
+                    guard direction != 0 else { return }
+                    // 短暂经过边缘时仍可直接拖出，停住才向上下滚动。
+                    try? await Task.sleep(for: .milliseconds(280))
+                    while !Task.isCancelled, viewModel.dragSession?.folder?.inside == true,
+                          viewModel.openFolderID == folder.id {
+                        let next = min(metrics.maxScroll, max(0, scrollOffset + CGFloat(direction) * 5))
+                        guard abs(next - scrollOffset) > 0.1 else { return }
+                        scrollPosition.scrollTo(y: next)
+                        try? await Task.sleep(for: .milliseconds(16))
+                    }
+                }
                 .frame(height: metrics.viewportHeight)
                 .modifier(VerticalScrollHint(footerHeight: metrics.footerHeight))
             }
@@ -181,45 +207,58 @@ struct OpenFolderView: View {
 private struct FolderInnerAppCell: View {
     let app: AppRecord
     let folder: Folder
-    let panelRect: CGRect
-    let iconSize: CGFloat
-    let labelMaxW: CGFloat
+    let metrics: FolderPanelMetrics
+    let visibleIDs: [String]
+    let scrollOffset: CGFloat
+    let liftOffset: CGSize?
     let viewModel: LauncherViewModel
     let interaction: InteractionController
 
     @State private var isHovered: Bool = false
+    @State private var dragStarted = false
 
     var body: some View {
         let layout = viewModel.library.layout
+        let isLifted = liftOffset != nil
         AppTileView(
             app: app,
             displayName: layout.displayName(for: app),
             customIconFile: layout.customizations[app.id]?.customIconFile,
-            iconSize: iconSize,
-            maxLabelWidth: labelMaxW,
+            iconSize: metrics.iconSize,
+            maxLabelWidth: metrics.cellWidth - 12,
             labelFontSize: CGFloat(viewModel.preferences.labelFontSize),
             showLabel: viewModel.preferences.showLabels,
+            hideLabelDuringDrag: isLifted,
             isRunning: viewModel.library.isRunning(app),
             isNew: layout.isAppNew(app.id),
-            isHovered: isHovered,
+            isHovered: isHovered && viewModel.dragSession == nil,
             isPressed: false,
             isSelected: false,
             isFocused: false,
             isSnapshotMode: viewModel.isSnapshotMode,
             iconProvider: viewModel.library.iconProvider
         )
+        // 隐藏的原图标与浮层对齐，松手后从指针位置轻轻回到预留格。
+        .scaleEffect(isLifted ? 1.08 : 1)
+        .offset(liftOffset ?? .zero)
+        .animation(isLifted ? nil : DesignSystem.Motion.scaled(DesignSystem.Motion.quick, speed: viewModel.preferences.animationSpeed),
+                   value: isLifted)
+        .opacity(isLifted ? 0 : 1)
+        .contentShape(Rectangle())
         .onHover { isHovered = $0 }
         .onTapGesture {
             viewModel.launchApp(app)
         }
         .gesture(
-            DragGesture(minimumDistance: 12, coordinateSpace: .named("launcherRoot"))
+            DragGesture(minimumDistance: 6, coordinateSpace: .named("launcherRoot"))
                 .onChanged { value in
-                    let pt = value.location
-                    if !panelRect.insetBy(dx: -10, dy: -10).contains(pt) {
-                        interaction.beginExternalDragFromFolder(appID: app.id, folderID: folder.id, at: pt)
-                    }
+                    guard !dragStarted else { return }
+                    dragStarted = true
+                    interaction.beginFolderDrag(appID: app.id, folderID: folder.id, from: value.startLocation,
+                                                at: value.location, metrics: metrics, visibleIDs: visibleIDs,
+                                                scrollOffset: scrollOffset)
                 }
+                .onEnded { _ in dragStarted = false }
         )
         .contextMenu {
             Button(L("context.open")) { viewModel.launchApp(app) }
