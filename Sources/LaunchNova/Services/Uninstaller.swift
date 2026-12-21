@@ -46,15 +46,14 @@ enum UninstallerService {
     /// 使用 NSAppleScript + quoted form of 安全转义所有路径，以管理员权限移入用户废纸篓
     private static func moveToTrashWithAdmin(paths: [String]) -> Bool {
         let trashPath = (NSHomeDirectory() as NSString).appendingPathComponent(".Trash")
-        let escapedTrash = appleScriptQuoted(trashPath)
 
         let commands = paths.map { path -> String in
             let escapedSrc = appleScriptQuoted(path)
             let baseName = URL(fileURLWithPath: path).lastPathComponent
-            let stamp = Int(Date().timeIntervalSince1970)
+            let stamp = UUID().uuidString
             let dest = (trashPath as NSString).appendingPathComponent("\(baseName)-\(stamp)")
             let escapedDest = appleScriptQuoted(dest)
-            return "mv -f \(escapedSrc) \(escapedDest) 2>/dev/null || mv -f \(escapedSrc) \(escapedTrash)/"
+            return "/bin/mv -n \(escapedSrc) \(escapedDest)"
         }.joined(separator: " && ")
 
         let source = """

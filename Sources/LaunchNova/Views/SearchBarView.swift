@@ -9,14 +9,14 @@ struct SearchBarView: View {
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass")
-                .font(.system(size: 13.5, weight: .medium))
+                .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(Color.white.opacity(0.82))
                 .shadow(color: DesignSystem.Palette.labelShadow, radius: 2, x: 0, y: 1)
 
             if viewModel.isSnapshotMode {
                 Text(viewModel.searchQuery.isEmpty ? L("search.placeholder") : viewModel.searchQuery)
                     .font(DesignSystem.Typography.searchInput)
-                    .foregroundStyle(viewModel.searchQuery.isEmpty ? Color.white.opacity(0.72) : DesignSystem.Palette.labelPrimary)
+                    .foregroundStyle(viewModel.searchQuery.isEmpty ? DesignSystem.Palette.labelSecondary : DesignSystem.Palette.labelPrimary)
                     .shadow(color: DesignSystem.Palette.labelShadow, radius: 2, x: 0, y: 1)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
@@ -24,12 +24,14 @@ struct SearchBarView: View {
                     "",
                     text: $viewModel.searchQuery,
                     prompt: Text(L("search.placeholder"))
-                        .foregroundStyle(Color.white.opacity(0.72))
+                        .foregroundStyle(DesignSystem.Palette.labelSecondary)
                 )
                 .textFieldStyle(.plain)
+                .accessibilityLabel(L("search.placeholder"))
                 .font(DesignSystem.Typography.searchInput)
                 .foregroundStyle(DesignSystem.Palette.labelPrimary)
-                .shadow(color: DesignSystem.Palette.labelShadow, radius: 2, x: 0, y: 1)
+                // 系统编辑器会额外降低占位符的不透明度，空输入时补偿亮度并保留输入法标记文本。
+                .brightness(viewModel.searchQuery.isEmpty ? 0.22 : 0)
                 .focused($isSearchFocused)
                 .onSubmit {
                     viewModel.launchSelectedSearchResult()
@@ -42,41 +44,69 @@ struct SearchBarView: View {
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 14))
-                        .foregroundStyle(Color.white.opacity(0.60))
+                        .foregroundStyle(DesignSystem.Palette.labelSecondary)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("清空搜索")
             }
 
-            // 胶囊内右侧集成轻量操作图标（排序 + 更多）
-            if viewModel.isSnapshotMode {
-                HStack(spacing: 8) {
-                    Image(systemName: "arrow.up.arrow.down")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Color.white.opacity(0.65))
-                    Image(systemName: "ellipsis.circle")
-                        .font(.system(size: 15, weight: .regular))
-                        .foregroundStyle(Color.white.opacity(0.70))
-                }
-            } else {
-                HStack(spacing: 6) {
+            Rectangle()
+                .fill(Color.white.opacity(0.28))
+                .frame(width: 1, height: 17)
+            HStack(spacing: 2) {
+                if viewModel.isSnapshotMode {
+                    sortLabel
+                    moreLabel
+                } else {
                     sortMenuButton
                     moreMenuButton
                 }
             }
+            // 原生无边框菜单会把标签压回系统行高，按钮样式保留整块点击区域。
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
         }
         .padding(.leading, 15)
-        .padding(.trailing, 12)
+        .padding(.trailing, 6)
         .frame(width: DesignSystem.Spacing.searchBarWidth, height: DesignSystem.Spacing.searchBarHeight)
-        .novaGlass(in: Capsule(), darkness: 0.28, isSnapshotMode: viewModel.isSnapshotMode)
+        .novaGlass(in: Capsule(), darkness: 0.54, isSnapshotMode: viewModel.isSnapshotMode)
         .shadow(color: Color.black.opacity(0.18), radius: 12, x: 0, y: 4)
         .onChange(of: viewModel.searchFocusToken) { _, _ in
             isSearchFocused = true
         }
-        .onChange(of: viewModel.isPresented) { _, presented in
-            if !presented {
-                isSearchFocused = false
-            }
+        // 回到网格时先恢复空搜索框的焦点，避免首个字符在编辑器接管时被全选覆盖。
+        .onChange(of: viewModel.isPresented && viewModel.openFolderID == nil && viewModel.dialog == nil) { _, visible in
+            isSearchFocused = visible && viewModel.searchQuery.isEmpty && !viewModel.isEditMode
         }
+    }
+
+    private var sortTitle: String {
+        L("menu.sort", sortModeTitle(viewModel.preferences.sortMode))
+    }
+
+    private var sortSymbol: String {
+        if viewModel.preferences.sortMode == .custom { return "arrow.up.arrow.down" }
+        return viewModel.preferences.sortDirection == .ascending ? "arrow.up" : "arrow.down"
+    }
+
+    private var sortLabel: some View {
+        actionLabel(sortTitle, symbol: sortSymbol)
+    }
+
+    private var moreLabel: some View {
+        actionLabel(L("menu.more"), symbol: "ellipsis.circle")
+    }
+
+    private func actionLabel(_ title: String, symbol: String) -> some View {
+        Text("\(Image(systemName: symbol))  \(title)")
+            .font(.system(size: 13, weight: .medium))
+            .lineLimit(1)
+            .foregroundStyle(DesignSystem.Palette.labelPrimary)
+            .padding(.horizontal, 9)
+            .frame(height: 38)
+            .contentShape(Rectangle())
     }
 
     private var sortMenuButton: some View {
@@ -118,16 +148,16 @@ struct SearchBarView: View {
                 }
             }
         } label: {
-            Image(systemName: "arrow.up.arrow.down")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Color.white.opacity(0.72))
-                .frame(width: 24, height: 24)
-                .contentShape(Circle())
+            sortLabel
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help("排序方式")
+        .accessibilityLabel(sortDescription)
+        .help(sortDescription)
+    }
+
+    private var sortDescription: String {
+        guard viewModel.preferences.sortMode != .custom else { return sortTitle }
+        let direction = L(viewModel.preferences.sortDirection == .ascending ? "sort.ascending" : "sort.descending")
+        return "\(sortTitle) · \(direction)"
     }
 
     private var moreMenuButton: some View {
@@ -137,6 +167,7 @@ struct SearchBarView: View {
             }
             Button(L("context.edit_mode")) {
                 withAnimation(DesignSystem.Motion.quick) {
+                    viewModel.searchQuery = ""
                     viewModel.isEditMode.toggle()
                 }
             }
@@ -155,16 +186,10 @@ struct SearchBarView: View {
                 viewModel.onRequestOpenSettings?()
             }
         } label: {
-            Image(systemName: "ellipsis.circle")
-                .font(.system(size: 15, weight: .regular))
-                .foregroundStyle(Color.white.opacity(0.78))
-                .frame(width: 24, height: 24)
-                .contentShape(Circle())
+            moreLabel
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help("更多选项")
+        .accessibilityLabel(L("menu.more"))
+        .help(L("menu.more"))
     }
 
     private func sortModeTitle(_ mode: SortMode) -> String {

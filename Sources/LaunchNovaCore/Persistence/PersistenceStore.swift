@@ -50,6 +50,20 @@ public final class PersistenceStore: @unchecked Sendable {
         }
     }
 
+    private let saveLock = NSLock()
+    private var validatedExistingFile = false
+
+    /// 首次写入前保全无法解码的旧文件，复制失败时禁止覆盖原件。
+    private func protectExistingLayout() throws {
+        guard !validatedExistingFile else { return }
+        let fm = FileManager.default
+        if fm.fileExists(atPath: layoutFileURL.path), loadLayout() == nil {
+            let original = baseDirectory.appendingPathComponent("layout-unreadable-\(UUID().uuidString).json")
+            try fm.copyItem(at: layoutFileURL, to: original)
+        }
+        validatedExistingFile = true
+    }
+
     /// 原子保存布局到磁盘
     public func saveLayout(_ layout: Layout) throws {
         ensureDirectoriesExist()
@@ -57,7 +71,14 @@ public final class PersistenceStore: @unchecked Sendable {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
         let data = try encoder.encode(layout)
-        try data.write(to: layoutFileURL, options: .atomic)
+        try saveLock.withLock {
+            try protectExistingLayout()
+            try data.write(to: layoutFileURL, options: .atomic)
+        }
+    }
+
+    public static func isValidIconName(_ name: String) -> Bool {
+        !name.isEmpty && name != "." && name != ".." && !name.contains("/") && !name.contains("\0")
     }
 
     /// 解析自定义图标完整 URL

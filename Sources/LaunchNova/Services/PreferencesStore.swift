@@ -15,28 +15,28 @@ final class PreferencesStore {
     var rows: Int {
         didSet {
             let clamped = min(max(rows, 3), 10)
-            if clamped != rows { rows = clamped; return }
+            if clamped != rows { rows = clamped }
             defaults.set(rows, forKey: PrefKey.rows.rawValue)
         }
     }
     var columns: Int {
         didSet {
             let clamped = min(max(columns, 3), 10)
-            if clamped != columns { columns = clamped; return }
+            if clamped != columns { columns = clamped }
             defaults.set(columns, forKey: PrefKey.columns.rawValue)
         }
     }
     var iconSize: Double {
         didSet {
             let clamped = min(max(iconSize, 48), 160)
-            if clamped != iconSize { iconSize = clamped; return }
+            if clamped != iconSize { iconSize = clamped }
             defaults.set(iconSize, forKey: PrefKey.iconSize.rawValue)
         }
     }
     var labelFontSize: Double {
         didSet {
             let clamped = min(max(labelFontSize, 10), 18)
-            if clamped != labelFontSize { labelFontSize = clamped; return }
+            if clamped != labelFontSize { labelFontSize = clamped }
             defaults.set(labelFontSize, forKey: PrefKey.labelFontSize.rawValue)
         }
     }
@@ -49,14 +49,14 @@ final class PreferencesStore {
     var blurRadius: Double {
         didSet {
             let clamped = min(max(blurRadius, 0), 100)
-            if clamped != blurRadius { blurRadius = clamped; return }
+            if clamped != blurRadius { blurRadius = clamped }
             defaults.set(blurRadius, forKey: PrefKey.blurRadius.rawValue)
         }
     }
     var dimAmount: Double {
         didSet {
             let clamped = min(max(dimAmount, 0), 0.85)
-            if clamped != dimAmount { dimAmount = clamped; return }
+            if clamped != dimAmount { dimAmount = clamped }
             defaults.set(dimAmount, forKey: PrefKey.dimAmount.rawValue)
         }
     }
@@ -69,7 +69,7 @@ final class PreferencesStore {
     var animationSpeed: Double {
         didSet {
             let clamped = min(max(animationSpeed, 0.5), 2.0)
-            if clamped != animationSpeed { animationSpeed = clamped; return }
+            if clamped != animationSpeed { animationSpeed = clamped }
             defaults.set(animationSpeed, forKey: PrefKey.animationSpeed.rawValue)
         }
     }
@@ -173,7 +173,7 @@ final class PreferencesStore {
         self.iconSize = savedIcon > 0 ? min(max(savedIcon, 48), 160) : 96
 
         let savedLabel = defaults.double(forKey: PrefKey.labelFontSize.rawValue)
-        self.labelFontSize = savedLabel > 0 ? min(max(savedLabel, 10), 18) : 13
+        self.labelFontSize = savedLabel > 0 ? min(max(savedLabel, 10), 18) : 14
 
         self.showLabels = defaults.object(forKey: PrefKey.showLabels.rawValue) as? Bool ?? true
 
@@ -253,7 +253,10 @@ final class PreferencesStore {
             targetScreen: targetScreen,
             idleReturnDelay: idleReturnDelay,
             clickEmptyToClose: clickEmptyToClose,
-            showHiddenInSearch: showHiddenInSearch
+            showHiddenInSearch: showHiddenInSearch,
+            animationSpeed: animationSpeed,
+            hideDockWhenActive: hideDockWhenActive,
+            avoidNotchArea: avoidNotchArea
         )
     }
 
@@ -276,5 +279,8 @@ final class PreferencesStore {
         idleReturnDelay = backup.idleReturnDelay
         clickEmptyToClose = backup.clickEmptyToClose
         showHiddenInSearch = backup.showHiddenInSearch
+        if let speed = backup.animationSpeed { animationSpeed = speed }
+        if let hide = backup.hideDockWhenActive { hideDockWhenActive = hide }
+        if let avoid = backup.avoidNotchArea { avoidNotchArea = avoid }
     }
 }

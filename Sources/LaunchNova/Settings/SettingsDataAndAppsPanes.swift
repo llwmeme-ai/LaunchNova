@@ -23,7 +23,7 @@ struct SettingsAppsPane: View {
             Section("额外应用扫描目录") {
                 if viewModel.preferences.customScanPaths.isEmpty {
                     Text("默认已自动扫描 /Applications、/System/Applications、~/Applications 等标准目录，无需任何额外磁盘权限。")
-                        .font(.caption)
+                        .font(DesignSystem.Typography.sectionCaption)
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(viewModel.preferences.customScanPaths, id: \.self) { path in
@@ -79,7 +79,7 @@ struct SettingsAppsPane: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(viewModel.library.layout.displayName(for: app))
-                                Text("原名：\(app.name)").font(.caption).foregroundStyle(.secondary)
+                                Text("原名：\(app.name)").font(DesignSystem.Typography.sectionCaption).foregroundStyle(.secondary)
                             }
                             Spacer()
                             Button("恢复默认") {
@@ -116,6 +116,7 @@ struct SettingsDataPane: View {
     @Bindable var viewModel: LauncherViewModel
     @State private var snapshots: [LayoutSnapshotInfo] = []
     @State private var statusMessage: String?
+    @State private var failureMessage: String?
 
     private let dateFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -126,7 +127,12 @@ struct SettingsDataPane: View {
 
     var body: some View {
         Form {
-            if let msg = statusMessage {
+            if let msg = failureMessage {
+                Section {
+                    Label(msg, systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                }
+            } else if let msg = statusMessage {
                 Section {
                     Label(msg, systemImage: "checkmark.circle.fill")
                         .foregroundStyle(.green)
@@ -138,7 +144,7 @@ struct SettingsDataPane: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("导入系统旧启动台布局")
                         Text(SystemLaunchpadImporter.isAvailable() ? "已检测到系统 Launchpad 数据库" : "未检测到系统启动台数据")
-                            .font(.caption)
+                            .font(DesignSystem.Typography.sectionCaption)
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -159,7 +165,7 @@ struct SettingsDataPane: View {
             Section("布局历史快照（最多保留 30 份）") {
                 if snapshots.isEmpty {
                     Text("在导入、整理或重置前会自动创建快照，方便随时一键还原。")
-                        .font(.caption)
+                        .font(DesignSystem.Typography.sectionCaption)
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(snapshots) { snap in
@@ -167,7 +173,7 @@ struct SettingsDataPane: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(snap.reason)
                                 Text(dateFormatter.string(from: snap.createdAt))
-                                    .font(.caption)
+                                    .font(DesignSystem.Typography.sectionCaption)
                                     .foregroundStyle(.secondary)
                             }
                             Spacer()
@@ -193,14 +199,15 @@ struct SettingsDataPane: View {
                 installedApps: viewModel.library.allApps,
                 capacity: viewModel.preferences.pageCapacity
             )
-            viewModel.library.createAutoSnapshot(reason: "导入系统启动台前")
+            try viewModel.library.createAutoSnapshot(reason: "导入系统启动台前")
             viewModel.preferences.sortMode = .custom
             viewModel.applyLayoutChange(summary.layout)
             viewModel.goToPage(0)
             reloadSnapshots()
+            failureMessage = nil
             statusMessage = "已成功导入系统启动台：\(summary.importedAppCount) 个应用、\(summary.importedFolderCount) 个文件夹"
         } catch {
-            statusMessage = "导入失败：\(error.localizedDescription)"
+            failureMessage = "导入失败：\(error.localizedDescription)"
         }
     }
 
@@ -217,9 +224,10 @@ struct SettingsDataPane: View {
                 )
                 let data = try BackupCodec.encode(backup)
                 try data.write(to: url, options: .atomic)
+                failureMessage = nil
                 statusMessage = "已导出备份至：\(url.lastPathComponent)"
             } catch {
-                statusMessage = "导出失败：\(error.localizedDescription)"
+                failureMessage = "导出失败：\(error.localizedDescription)"
             }
         }
     }
@@ -232,7 +240,7 @@ struct SettingsDataPane: View {
             do {
                 let data = try Data(contentsOf: url)
                 let backup = try BackupCodec.decode(data)
-                viewModel.library.createAutoSnapshot(reason: "导入备份文件前")
+                try viewModel.library.createAutoSnapshot(reason: "导入备份文件前")
                 if let prefs = backup.preferences {
                     viewModel.preferences.applyBackupPreferences(prefs)
                 }
@@ -244,9 +252,10 @@ struct SettingsDataPane: View {
                 )
                 viewModel.applyLayoutChange(reconciled)
                 reloadSnapshots()
+                failureMessage = nil
                 statusMessage = "已恢复备份：\(url.lastPathComponent)"
             } catch {
-                statusMessage = "导入备份失败：\(error.localizedDescription)"
+                failureMessage = "导入备份失败：\(error.localizedDescription)"
             }
         }
     }
@@ -254,7 +263,7 @@ struct SettingsDataPane: View {
     private func restoreSnapshot(_ snap: LayoutSnapshotInfo) {
         do {
             let restored = try viewModel.library.snapshotStore.loadSnapshot(at: snap.fileURL)
-            viewModel.library.createAutoSnapshot(reason: "恢复快照前")
+            try viewModel.library.createAutoSnapshot(reason: "恢复快照前")
             let reconciled = LayoutEngine.reconcile(
                 restored,
                 installed: viewModel.library.allApps,
@@ -263,19 +272,31 @@ struct SettingsDataPane: View {
             )
             viewModel.applyLayoutChange(reconciled)
             reloadSnapshots()
+            failureMessage = nil
             statusMessage = "已恢复快照：\(snap.reason)"
         } catch {
-            statusMessage = "恢复失败：\(error.localizedDescription)"
+            failureMessage = "恢复失败：\(error.localizedDescription)"
         }
     }
 
     private func deleteSnapshot(_ snap: LayoutSnapshotInfo) {
-        try? viewModel.library.snapshotStore.deleteSnapshot(at: snap.fileURL)
-        reloadSnapshots()
+        do {
+            try viewModel.library.snapshotStore.deleteSnapshot(at: snap.fileURL)
+            failureMessage = nil
+            statusMessage = nil
+            reloadSnapshots()
+        } catch {
+            failureMessage = "删除快照失败：\(error.localizedDescription)"
+        }
     }
 
     private func resetToDefault() {
-        viewModel.library.createAutoSnapshot(reason: "重置默认布局前")
+        do {
+            try viewModel.library.createAutoSnapshot(reason: "重置默认布局前")
+        } catch {
+            failureMessage = "无法创建快照，未重置布局。\(error.localizedDescription)"
+            return
+        }
         let fresh = LayoutEngine.reconcile(
             Layout(),
             installed: viewModel.library.allApps,
@@ -286,7 +307,8 @@ struct SettingsDataPane: View {
         viewModel.applyLayoutChange(fresh)
         viewModel.goToPage(0)
         reloadSnapshots()
-        statusMessage = "已重置为默认布局（可通过上方快照还原）"
+        failureMessage = nil
+        statusMessage = "已重置为默认布局（可通过历史快照还原）"
     }
 }
 
@@ -309,7 +331,7 @@ struct SettingsPermissionsPane: View {
 // MARK: - 8. 关于分页
 struct SettingsAboutPane: View {
     private var versionString: String {
-        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "1.0.1"
+        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "开发版"
     }
 
     var body: some View {

@@ -54,6 +54,7 @@ struct AppTileView: View {
         self.iconProvider = iconProvider
     }
 
+    @Environment(\.darkTileLabels) private var darkLabels
     @State private var loadedImage: NSImage?
 
     private var scaleFactor: CGFloat {
@@ -67,7 +68,7 @@ struct AppTileView: View {
     }
 
     var body: some View {
-        VStack(spacing: DesignSystem.Spacing.iconToLabel) {
+        VStack(spacing: iconSize < 48 ? 2 : DesignSystem.Spacing.iconToLabel) {
             ZStack {
                 if let img = resolvedImage {
                     let baseImage = Image(nsImage: img)
@@ -122,34 +123,30 @@ struct AppTileView: View {
                             )
                     }
                     Text(displayName)
-                        .font(DesignSystem.Typography.appLabel(size: labelFontSize))
-                        .foregroundStyle(DesignSystem.Palette.labelPrimary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .shadow(
-                            color: DesignSystem.Palette.labelShadow,
-                            radius: DesignSystem.Shadow.labelRadius,
-                            x: 0,
-                            y: DesignSystem.Shadow.labelY
-                        )
+                        .novaTileLabel(size: labelFontSize)
                 }
                 .frame(maxWidth: tileWidth)
             }
 
             // 运行状态极克制小圆点（预留固定高度避免图标上下抖动）
             Circle()
-                .fill(isRunning ? DesignSystem.Palette.runningDot : Color.clear)
+                .fill(isRunning ? (darkLabels ? DesignSystem.Palette.slate : DesignSystem.Palette.runningDot) : Color.clear)
                 .frame(
                     width: DesignSystem.Metrics.runningDotDiameter,
                     height: DesignSystem.Metrics.runningDotDiameter
                 )
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, iconSize < 48 ? 1 : 8)
         .padding(.horizontal, 6)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(displayName)
+        .help(displayName)
         .background {
             if isFocused || isSelected {
                 RoundedRectangle(cornerRadius: DesignSystem.Radius.selectionPlate, style: .continuous)
-                    .fill(DesignSystem.Palette.focusPlateFill)
+                    .fill(darkLabels ? Color.black.opacity(0.09) : DesignSystem.Palette.focusPlateFill)
                     .overlay(
                         RoundedRectangle(cornerRadius: DesignSystem.Radius.selectionPlate, style: .continuous)
                             .strokeBorder(DesignSystem.Palette.focusPlateBorder, lineWidth: 1)
@@ -161,7 +158,9 @@ struct AppTileView: View {
             if iconProvider.cachedIcon(for: app, customIconFile: customIconFile, pixelSize: 256) != nil {
                 return
             }
-            loadedImage = await iconProvider.loadIcon(for: app, customIconFile: customIconFile, pixelSize: 256)
+            loadedImage = nil
+            let loaded = await iconProvider.loadIcon(for: app, customIconFile: customIconFile, pixelSize: 256)
+            if !Task.isCancelled { loadedImage = loaded }
         }
     }
 

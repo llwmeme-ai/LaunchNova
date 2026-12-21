@@ -32,7 +32,7 @@ public struct GridMetrics: Equatable, Sendable {
         rows: Int,
         columns: Int,
         iconSize: CGFloat = 96,
-        labelFontSize: CGFloat = 13,
+        labelFontSize: CGFloat = 14,
         topInset: CGFloat = 90,
         bottomInset: CGFloat = 60
     ) {
@@ -75,8 +75,10 @@ public struct GridMetrics: Equatable, Sendable {
     /// 自适应有效图标尺寸（避免在紧凑窗口中图标超出单元格）
     public var effectiveIconSize: CGFloat {
         let maxByWidth = cellWidth * 0.72
-        let maxByHeight = max(36, cellHeight - labelHeightEstimate - 16)
-        return min(iconSize, max(36, min(maxByWidth, maxByHeight)))
+        // 小屏幕配置高行数时优先保留字号，再缩减间距和图标。
+        let normalHeight = cellHeight - labelHeightEstimate - 16
+        let maxByHeight = normalHeight >= 48 ? normalHeight : min(47, cellHeight - ceil(labelFontSize * 1.25) - 10)
+        return min(iconSize, max(18, min(maxByWidth, maxByHeight)))
     }
 
     /// 标签区域预估高度（图标与标签间距 8 + 单行文字高度）
@@ -98,6 +100,13 @@ public struct GridMetrics: Equatable, Sendable {
     public func iconCenter(forIndex index: Int) -> CGPoint {
         let cellCenter = center(forIndex: index)
         return CGPoint(x: cellCenter.x, y: cellCenter.y - labelHeightEstimate * 0.42)
+    }
+
+    /// 文件夹按可见图标的方形区域接收应用，标签与图标间隙仍可用于排序。
+    public func isOverFolderIcon(at point: CGPoint, index: Int) -> Bool {
+        let center = iconCenter(forIndex: index)
+        let half = effectiveIconSize / 2
+        return abs(point.x - center.x) <= half && abs(point.y - center.y) <= half
     }
 
     /// 根据指针坐标计算命中槽位与是否落在图标中心

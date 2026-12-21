@@ -20,13 +20,16 @@ public struct BackupPreferences: Codable, Equatable, Sendable {
     public var idleReturnDelay: IdleReturnDelay
     public var clickEmptyToClose: Bool
     public var showHiddenInSearch: Bool
+    public var animationSpeed: Double?
+    public var hideDockWhenActive: Bool?
+    public var avoidNotchArea: Bool?
 
     public init(
         displayMode: DisplayMode = .fullScreenPaged,
         rows: Int = 5,
         columns: Int = 7,
         iconSize: Double = 96,
-        labelFontSize: Double = 13,
+        labelFontSize: Double = 14,
         showLabels: Bool = true,
         backgroundStyle: BackgroundStyle = .blurredWallpaper,
         blurRadius: Double = 48,
@@ -39,7 +42,10 @@ public struct BackupPreferences: Codable, Equatable, Sendable {
         targetScreen: TargetScreen = .cursor,
         idleReturnDelay: IdleReturnDelay = .thirtySeconds,
         clickEmptyToClose: Bool = true,
-        showHiddenInSearch: Bool = false
+        showHiddenInSearch: Bool = false,
+        animationSpeed: Double? = nil,
+        hideDockWhenActive: Bool? = nil,
+        avoidNotchArea: Bool? = nil
     ) {
         self.displayMode = displayMode
         self.rows = rows
@@ -59,6 +65,9 @@ public struct BackupPreferences: Codable, Equatable, Sendable {
         self.idleReturnDelay = idleReturnDelay
         self.clickEmptyToClose = clickEmptyToClose
         self.showHiddenInSearch = showHiddenInSearch
+        self.animationSpeed = animationSpeed
+        self.hideDockWhenActive = hideDockWhenActive
+        self.avoidNotchArea = avoidNotchArea
     }
 }
 
@@ -88,9 +97,12 @@ public struct LaunchNovaBackup: Codable, Equatable, Sendable {
 public enum BackupCodecError: Error, LocalizedError, Equatable {
     case invalidFormat(String)
     case unsupportedVersion(Int)
+    case invalidIconName
 
     public var errorDescription: String? {
         switch self {
+        case .invalidIconName:
+            return "备份中的图标文件名无效"
         case .invalidFormat(let f):
             return "无效的备份文件格式：\(f)"
         case .unsupportedVersion(let v):
@@ -118,8 +130,16 @@ public enum BackupCodec {
         guard backup.format == currentFormat else {
             throw BackupCodecError.invalidFormat(backup.format)
         }
-        guard backup.version <= currentVersion else {
+        guard (1...currentVersion).contains(backup.version) else {
             throw BackupCodecError.unsupportedVersion(backup.version)
+        }
+        guard backup.layout.schemaVersion == 1 else {
+            throw BackupCodecError.unsupportedVersion(backup.layout.schemaVersion)
+        }
+        for customization in backup.layout.customizations.values {
+            if let name = customization.customIconFile, !PersistenceStore.isValidIconName(name) {
+                throw BackupCodecError.invalidIconName
+            }
         }
         return backup
     }

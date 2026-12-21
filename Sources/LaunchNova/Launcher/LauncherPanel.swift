@@ -2,6 +2,7 @@ import AppKit
 
 /// 启动台专属全屏 / 悬浮面板：单窗口无缝全屏画布，支持按设置保留或隐藏程序坞，并配合原生 presentationOptions 彻底沉浸隐藏顶部状态栏
 final class LauncherPanel: NSPanel {
+    weak var interaction: InteractionController?
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
@@ -15,6 +16,23 @@ final class LauncherPanel: NSPanel {
         )
 
         configureFullScreenAppearance(hideDock: false)
+    }
+
+    // 文件夹越界或滚动后原 SwiftUI 单元格可能被移除，由面板继续接收拖动与松手。
+    // 在同一窗口内接续拖动，同时保留原事件分发，让系统正常结束手势。
+    override func sendEvent(_ event: NSEvent) {
+        if let interaction, interaction.needsPanelDragEvents,
+           let content = contentView,
+           event.type == .leftMouseDragged || event.type == .leftMouseUp {
+            var point = content.convert(event.locationInWindow, from: nil)
+            if !content.isFlipped { point.y = content.bounds.maxY - point.y }
+            if event.type == .leftMouseUp {
+                interaction.handleMouseUp(at: point, modifiers: event.modifierFlags)
+            } else {
+                interaction.handleMouseDragged(at: point, modifiers: event.modifierFlags)
+            }
+        }
+        super.sendEvent(event)
     }
 
     /// 切换为全屏启动台形态

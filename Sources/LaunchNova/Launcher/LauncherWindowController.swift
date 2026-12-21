@@ -33,6 +33,7 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
         super.init()
 
         interaction.windowController = self
+        panel.interaction = interaction
         panel.delegate = self
         let hostingView = NSHostingView(rootView: LauncherRootView(viewModel: viewModel, interaction: interaction))
         hostingView.wantsLayer = true
@@ -179,6 +180,8 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
     /// 播放反向动效后 orderOut 隐藏，恢复系统状态栏并视情况把焦点交还给原工作应用
     func hide(restorePreviousApp: Bool = false) {
         guard isWindowShown else { return }
+        interaction.cancelPointerInteraction()
+        viewModel.dialog = nil
         isWindowShown = false
         viewModel.isInteractiveGestureActive = false
         hideWorkItem?.cancel()
@@ -294,8 +297,36 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let keyCode = event.keyCode
 
+        if viewModel.dragSession != nil || viewModel.marqueeSelection != nil {
+            if keyCode == 53 { interaction.cancelPointerInteraction() }
+            return nil
+        }
+
+        if let editor = panel.firstResponder as? NSTextView {
+            // 无主菜单的启动台面板需要将标准编辑快捷键交给当前文本编辑器。
+            if flags.intersection([.command, .control, .option, .shift]) == .command {
+                switch event.charactersIgnoringModifiers?.lowercased() {
+                case "a": editor.selectAll(nil); return nil
+                case "c": editor.copy(nil); return nil
+                case "x": editor.cut(nil); return nil
+                case "v": editor.paste(nil); return nil
+                default: break
+                }
+            }
+            if editor.hasMarkedText() { return event }
+        }
+
+        // 对话框内保留输入法、编辑快捷键及默认按钮，不把按键传给下层搜索或布局。
+        if viewModel.dialog != nil {
+            if keyCode == 53 {
+                viewModel.dialog = nil
+                return nil
+            }
+            return event
+        }
+
         if flags.contains(.command), event.charactersIgnoringModifiers?.lowercased() == "z" {
-            if !(panel.firstResponder is NSTextView) {
+            if !(panel.firstResponder is NSTextView) || (viewModel.openFolderID == nil && viewModel.searchQuery.isEmpty) {
                 if flags.contains(.shift) {
                     viewModel.redo()
                 } else {
@@ -303,6 +334,19 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
                 }
                 return nil
             }
+        }
+
+        if viewModel.openFolderID != nil {
+            if keyCode == 53 {
+                viewModel.closeOpenFolder()
+                return nil
+            }
+            return event
+        }
+
+        if flags == .command, event.charactersIgnoringModifiers == "," {
+            viewModel.onRequestOpenSettings?()
+            return nil
         }
 
         if flags == .command, let chars = event.charactersIgnoringModifiers, let digit = Int(chars), digit >= 1 && digit <= 9 {
@@ -313,12 +357,8 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
         }
 
         if keyCode == 53 {
-            if viewModel.isSearching {
+            if !viewModel.searchQuery.isEmpty {
                 viewModel.searchQuery = ""
-                return nil
-            }
-            if viewModel.openFolderID != nil {
-                viewModel.closeOpenFolder()
                 return nil
             }
             if viewModel.isEditMode {
@@ -330,6 +370,7 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
         }
 
         if viewModel.isSearching {
+            guard flags.isDisjoint(with: [.command, .option, .control, .shift]) else { return event }
             let cols = max(1, viewModel.preferences.columns)
             switch keyCode {
             case 123:
@@ -345,16 +386,14 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
                 viewModel.moveSearchSelection(delta: cols)
                 return nil
             case 36, 76:
-                if let tv = panel.firstResponder as? NSTextView, tv.hasMarkedText() {
-                    return event
-                }
                 viewModel.launchSelectedSearchResult()
                 return nil
             default:
                 break
             }
         } else {
-            if !(panel.firstResponder is NSTextView) {
+            if viewModel.preferences.displayMode == .fullScreenPaged, viewModel.searchQuery.isEmpty,
+               flags.isDisjoint(with: [.command, .option, .control, .shift]) {
                 if keyCode == 123 {
                     viewModel.previousPage()
                     return nil

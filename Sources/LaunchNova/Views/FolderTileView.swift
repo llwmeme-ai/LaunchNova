@@ -65,12 +65,12 @@ struct FolderTileView: View {
 
     var body: some View {
         let corner = DesignSystem.Radius.icon(iconSize)
-        let innerPad = max(7, iconSize * 0.115)
-        let miniSpacing = max(3, iconSize * 0.045)
-        let miniSize = max(10, (iconSize - innerPad * 2 - miniSpacing * 2) / 3.0)
+        let innerPad = iconSize * 0.115
+        let miniSpacing = iconSize * 0.045
+        let miniSize = (iconSize - innerPad * 2 - miniSpacing * 2) / 3.0
         let tintColor = Color(hex: folder.colorHex)
 
-        VStack(spacing: DesignSystem.Spacing.iconToLabel) {
+        VStack(spacing: iconSize < 48 ? 2 : DesignSystem.Spacing.iconToLabel) {
             ZStack {
                 VStack(spacing: miniSpacing) {
                     ForEach(0..<3, id: \.self) { row in
@@ -120,16 +120,7 @@ struct FolderTileView: View {
 
             if showLabel {
                 Text(folder.name)
-                    .font(DesignSystem.Typography.appLabel(size: labelFontSize))
-                    .foregroundStyle(DesignSystem.Palette.labelPrimary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .shadow(
-                        color: DesignSystem.Palette.labelShadow,
-                        radius: DesignSystem.Shadow.labelRadius,
-                        x: 0,
-                        y: DesignSystem.Shadow.labelY
-                    )
+                    .novaTileLabel(size: labelFontSize)
                     .frame(maxWidth: tileWidth)
             }
 
@@ -140,8 +131,13 @@ struct FolderTileView: View {
                     height: DesignSystem.Metrics.runningDotDiameter
                 )
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, iconSize < 48 ? 1 : 8)
         .padding(.horizontal, 6)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(folder.name)
+        .help(folder.name)
         .background {
             if isSelected {
                 RoundedRectangle(cornerRadius: DesignSystem.Radius.selectionPlate, style: .continuous)
@@ -183,12 +179,14 @@ private struct MiniFolderAppIcon: View {
             }
         }
         .frame(width: size, height: size)
-        .task(id: "\(app.id)|mini") {
+        .task(id: "\(app.id)|mini|\(customIconFile ?? "")") {
             guard !isSnapshotMode else { return }
             if let cached = iconProvider.cachedIcon(for: app, customIconFile: customIconFile, pixelSize: 64) {
                 image = cached
             } else {
-                image = await iconProvider.loadIcon(for: app, customIconFile: customIconFile, pixelSize: 64)
+                image = nil
+                let loaded = await iconProvider.loadIcon(for: app, customIconFile: customIconFile, pixelSize: 64)
+                if !Task.isCancelled { image = loaded }
             }
         }
     }

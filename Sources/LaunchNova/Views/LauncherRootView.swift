@@ -5,6 +5,8 @@ import LaunchNovaCore
 struct LauncherRootView: View {
     @Bindable var viewModel: LauncherViewModel
     let interaction: InteractionController
+    @State private var editBadgeRects: [CGRect] = []
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         let isSnapshot = viewModel.isSnapshotMode
@@ -58,19 +60,17 @@ struct LauncherRootView: View {
                 Group {
                     if isWindowMode {
                         RoundedRectangle(cornerRadius: DesignSystem.Radius.panel, style: .continuous)
-                            .fill(Color.black.opacity(0.26))
+                            .fill(DesignSystem.Palette.windowGradient.opacity(reduceTransparency ? 1 : 0.82))
                             .novaGlass(
                                 in: RoundedRectangle(cornerRadius: DesignSystem.Radius.panel, style: .continuous),
-                                darkness: 0.28,
+                                darkness: 0.15,
                                 isSnapshotMode: isSnapshot
                             )
                     } else {
                         BackgroundView(
                             style: viewModel.preferences.backgroundStyle,
-                            blurRadius: viewModel.preferences.blurRadius,
+                            wallpaper: viewModel.wallpaper,
                             dimAmount: viewModel.preferences.dimAmount,
-                            customPath: viewModel.preferences.customBackgroundPath,
-                            screen: viewModel.activeScreen,
                             isSnapshotMode: isSnapshot
                         )
                         .equatable()
@@ -98,8 +98,10 @@ struct LauncherRootView: View {
                         if viewModel.isSearching {
                             SearchResultsView(
                                 viewModel: viewModel,
+                                interaction: interaction,
                                 metrics: metrics,
-                                isSnapshotMode: isSnapshot
+                                isSnapshotMode: isSnapshot,
+                                onBackgroundTap: handleBackgroundTap
                             )
                             .transition(.opacity)
                         } else if isScrollMode {
@@ -121,6 +123,7 @@ struct LauncherRootView: View {
                                     viewModel: viewModel,
                                     isSnapshotMode: isSnapshot
                                 )
+                                .frame(maxWidth: min(size.width * 0.78, 860))
                             }
 
                             Spacer(minLength: 0)
@@ -142,17 +145,18 @@ struct LauncherRootView: View {
                         }
 
                         // 全屏 AppKit 指针输入层（分页模式）
-                        if !isSnapshot && !isScrollMode && !viewModel.isSearching && !isFolderOpen {
+                        if !isSnapshot && !isScrollMode && !viewModel.isSearching && !isFolderOpen && viewModel.dialog == nil {
                             InputCaptureView(
                                 controller: interaction,
-                                passthroughRects: passthroughRects,
-                                isEnabled: !viewModel.isEditMode
+                                passthroughRects: passthroughRects + (viewModel.isEditMode ? editBadgeRects : [])
                             )
                             .frame(width: size.width, height: size.height)
                         }
                     }
+                    .environment(\.darkTileLabels, viewModel.wallpaper?.needsDarkLabels(dimAmount: viewModel.preferences.dimAmount) == true)
                     .opacity(hideMainGridForFolder ? 0.0 : 1.0)
                     .allowsHitTesting(!isFolderOpen)
+                    .accessibilityHidden(isFolderOpen)
                     .animation(
                         isSnapshot ? nil : .easeOut(duration: 0.16 / max(0.5, viewModel.preferences.animationSpeed)),
                         value: hideMainGridForFolder
@@ -186,13 +190,14 @@ struct LauncherRootView: View {
 
                     // 展开的文件夹大面板
                     if let folderID = viewModel.openFolderID,
-                       let folder = viewModel.library.layout.folder(withID: folderID) {
+                       let folder = viewModel.displayedFolder(withID: folderID) {
                         OpenFolderView(
                             folder: folder,
                             viewModel: viewModel,
                             interaction: interaction,
                             containerSize: size
                         )
+                        .id(folderID)
                     }
 
                     // 拖拽跟手浮层（置于最顶层）
@@ -213,13 +218,30 @@ struct LauncherRootView: View {
                         }
                     }
                 }
+                .allowsHitTesting(viewModel.dialog == nil)
+                .accessibilityHidden(viewModel.dialog != nil)
+                .overlay {
+                    if let dialog = viewModel.dialog {
+                        LauncherDialogView(dialog: dialog, viewModel: viewModel)
+                    }
+                }
                 .scaleEffect(contentScale)
                 .opacity(contentOpacity)
             }
             .frame(width: size.width, height: size.height)
             .clipped()
             .coordinateSpace(name: "launcherRoot")
+            .onPreferenceChange(EditBadgeRects.self) { rects in
+                editBadgeRects = rects
+            }
         }
+        .environment(\.colorScheme, .dark)
+        .onChange(of: viewModel.preferences.backgroundStyle) { _, _ in viewModel.refreshWallpaper() }
+        .onChange(of: viewModel.preferences.customBackgroundPath) { _, _ in viewModel.refreshWallpaper() }
+        .onChange(of: viewModel.preferences.blurRadius) { _, _ in viewModel.refreshWallpaper() }
+        .onChange(of: viewModel.library.layoutRevision) { _, _ in viewModel.refreshAfterLibraryChange() }
+        .onChange(of: viewModel.preferences.showHiddenInSearch) { _, _ in viewModel.recomputeSearchResults() }
+        .onChange(of: viewModel.pageCount) { _, _ in viewModel.clampCurrentPage() }
         .ignoresSafeArea()
     }
 
@@ -285,18 +307,20 @@ struct LauncherRootView: View {
     private func pagedContent(metrics: GridMetrics, width: CGFloat, isSnapshot: Bool) -> some View {
         let pages = viewModel.displayPages
         let total = pages.count
-        let lower = max(0, viewModel.currentPage - 1)
-        let upper = min(max(0, total - 1), viewModel.currentPage + 1)
+        let current = min(max(0, viewModel.currentPage), max(0, total - 1))
+        let lower = max(0, current - 1)
+        let upper = min(max(0, total - 1), current + 1)
 
         ZStack(alignment: .topLeading) {
             ForEach(lower...upper, id: \.self) { pageIdx in
-                let offsetX = CGFloat(pageIdx - viewModel.currentPage) * width + viewModel.pageDragOffset
+                let offsetX = CGFloat(pageIdx - current) * width + viewModel.pageDragOffset
                 PageView(
                     items: pages.indices.contains(pageIdx) ? pages[pageIdx] : [],
                     metrics: metrics,
                     viewModel: viewModel,
                     isSnapshotMode: isSnapshot
                 )
+                .accessibilityHidden(pageIdx != current)
                 .offset(x: offsetX)
             }
         }
@@ -311,8 +335,9 @@ struct LauncherRootView: View {
     private func scrollableGridContent(metrics: GridMetrics, isSnapshot: Bool) -> some View {
         let allItems = viewModel.displayPages.flatMap { $0 }
         let cols = max(3, viewModel.preferences.columns)
-        let iconSize = min(metrics.effectiveIconSize, 92)
-        let labelMaxW = max(iconSize + 44, metrics.cellWidth * 0.90)
+        let iconSize = min(max(metrics.effectiveIconSize, 48), 92)
+        let inset = max(36, metrics.horizontalPadding * 0.72)
+        let labelMaxW = (metrics.containerSize.width - 2 * inset - 14 * CGFloat(cols - 1)) / CGFloat(cols) - 12
         let minContentHeight = max(200, metrics.gridRect.height)
 
         let gridBody = ZStack(alignment: .top) {
@@ -337,13 +362,15 @@ struct LauncherRootView: View {
                                 iconSize: iconSize,
                                 labelMaxW: labelMaxW,
                                 isSnapshot: isSnapshot,
-                                viewModel: viewModel
+                                viewModel: viewModel,
+                                interaction: interaction
                             )
                         }
 
                     case .folder(let folder):
                         ScrollableFolderCell(
                             folder: folder,
+                            interaction: interaction,
                             itemID: item.id,
                             iconSize: iconSize,
                             labelMaxW: labelMaxW,
@@ -353,17 +380,31 @@ struct LauncherRootView: View {
                     }
                 }
             }
-            .padding(.horizontal, max(36, metrics.horizontalPadding * 0.72))
+            .padding(.horizontal, inset)
             .padding(.vertical, 12)
         }
 
         if isSnapshot {
             gridBody
+                .frame(width: metrics.containerSize.width, height: metrics.gridRect.height, alignment: .top)
+                .clipped()
         } else {
             ScrollView(.vertical, showsIndicators: true) {
                 gridBody
             }
+            .onPreferenceChange(ScrollFolderFrames.self) { frames in
+                interaction.scrollFolderFrames = frames
+            }
         }
+    }
+}
+
+/// 记录滚动视口下实际渲染的文件夹图标，坐标与面板拖动事件一致。
+private struct ScrollFolderFrames: PreferenceKey {
+    static let defaultValue: [String: CGRect] = [:]
+
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
     }
 }
 
@@ -376,6 +417,9 @@ private struct ScrollableAppCell: View {
     let isSnapshot: Bool
     let viewModel: LauncherViewModel
 
+    let interaction: InteractionController
+
+    @State private var dragStarted = false
     @State private var isHovered: Bool = false
 
     var body: some View {
@@ -398,34 +442,25 @@ private struct ScrollableAppCell: View {
             iconProvider: viewModel.library.iconProvider
         )
         .onHover { isHovered = $0 }
-        .onTapGesture {
-            viewModel.launchApp(app)
-        }
-        .contextMenu {
-            Button(L("context.open")) { viewModel.launchApp(app) }
-            Button(L("context.show_in_finder")) {
-                viewModel.onRequestDismiss?()
-                AppActions.showInFinder(app)
-            }
-            Button(L("context.get_info")) {
-                viewModel.onRequestDismiss?()
-                AppActions.showGetInfo(app)
-            }
-            Divider()
-            Button(L("context.hide")) {
-                let updated = LayoutEngine.setHidden(
-                    viewModel.library.layout,
-                    appIDs: [app.id],
-                    hidden: true,
-                    capacity: viewModel.preferences.pageCapacity
-                )
-                viewModel.applyLayoutChange(updated)
-            }
-            if !app.isSystemApp {
-                Button(L("context.uninstall")) {
-                    viewModel.onRequestUninstall?(app)
+        .onTapGesture { viewModel.launchApp(app) }
+        .gesture(
+            DragGesture(minimumDistance: 8, coordinateSpace: .named("launcherRoot"))
+                .onChanged { value in
+                    guard !dragStarted else { return }
+                    dragStarted = true
+                    interaction.beginScrollableAppDrag(appID: app.id, from: value.startLocation, at: value.location)
                 }
+                .onEnded { _ in dragStarted = false }
+        )
+        .opacity(viewModel.dragSession?.leadItemID == itemID ? 0.22 : 1)
+        .editJiggle(active: viewModel.isEditMode && !isSnapshot, seed: itemID)
+        .overlay(alignment: .topLeading) {
+            if viewModel.isEditMode && !isSnapshot {
+                EditAppBadge(app: app, viewModel: viewModel)
             }
+        }
+        .overlay {
+            if !isSnapshot { ItemMenuOverlay(item: .app(app.id), interaction: interaction) }
         }
     }
 }
@@ -433,6 +468,7 @@ private struct ScrollableAppCell: View {
 /// 滚动模式下的独立文件夹单元格：精确捕获当前屏幕中心点，供文件夹从原位发散展开与缩回
 private struct ScrollableFolderCell: View {
     let folder: Folder
+    let interaction: InteractionController
     let itemID: String
     let iconSize: CGFloat
     let labelMaxW: CGFloat
@@ -455,14 +491,17 @@ private struct ScrollableFolderCell: View {
             isHovered: isHovered,
             isPressed: false,
             isSelected: viewModel.selectedItemIDs.contains(itemID),
-            isDropTarget: false,
+            isDropTarget: viewModel.dragSession?.dropFolderTargetID == itemID,
             isSnapshotMode: isSnapshot,
             iconProvider: viewModel.library.iconProvider
         )
         .background(
             GeometryReader { tileGeo in
                 let frame = tileGeo.frame(in: .named("launcherRoot"))
+                let icon = CGRect(x: frame.midX - iconSize / 2, y: frame.minY + 8,
+                                  width: iconSize, height: iconSize)
                 Color.clear
+                    .preference(key: ScrollFolderFrames.self, value: [itemID: icon])
                     .onAppear {
                         tileCenterInRoot = CGPoint(x: frame.midX, y: frame.midY)
                     }
@@ -475,15 +514,8 @@ private struct ScrollableFolderCell: View {
         .onTapGesture {
             viewModel.openFolder(folder.id, from: tileCenterInRoot)
         }
-        .contextMenu {
-            Button(L("context.ungroup")) {
-                let updated = LayoutEngine.ungroup(
-                    viewModel.library.layout,
-                    folderID: folder.id,
-                    capacity: viewModel.preferences.pageCapacity
-                )
-                viewModel.applyLayoutChange(updated)
-            }
+        .overlay {
+            if !isSnapshot { ItemMenuOverlay(item: .folder(folder), interaction: interaction) }
         }
     }
 }

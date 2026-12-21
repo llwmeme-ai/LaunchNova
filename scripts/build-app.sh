@@ -8,7 +8,7 @@ UNIVERSAL=0
 INSTALL=0
 MAKE_DMG=0
 TARGET_ARCH=""
-VERSION="1.0.1"
+VERSION="$(plutil -extract CFBundleShortVersionString raw -o - Resources/Info.plist)"
 
 while [ $# -gt 0 ]; do
     case "$1" in

@@ -21,7 +21,7 @@ final class PermissionsWindowController: NSObject, NSWindowDelegate {
             Divider()
             HStack {
                 Text("授权变更会自动实时生效，无需重启 LaunchNova")
-                    .font(.caption)
+                    .font(DesignSystem.Typography.sectionCaption)
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button(L("common.done")) { [weak self] in
@@ -83,7 +83,7 @@ struct InteractivePermissionsView: View {
                         Text("获取应用列表与统计使用频次不需要任何权限")
                             .font(.subheadline.weight(.semibold))
                         Text("以下三项均为可选增强权限，支持拖拽应用图标至系统设置列表一键添加，勾选后 1 秒内自动生效。")
-                            .font(.caption)
+                            .font(DesignSystem.Typography.sectionCaption)
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -167,7 +167,7 @@ struct InteractivePermissionsView: View {
                         statusPill(status)
                     }
                     Text(kind.summary)
-                        .font(.caption)
+                        .font(DesignSystem.Typography.sectionCaption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -247,7 +247,7 @@ struct InteractivePermissionsView: View {
                                     .frame(width: 7, height: 7)
                                     .opacity(pulseActive ? 1.0 : 0.25)
                                 Text("正在自动监测授权状态，您在系统设置中开启后将自动生效…")
-                                    .font(.caption)
+                                    .font(DesignSystem.Typography.sectionCaption)
                                     .foregroundStyle(.secondary)
                             }
                             .padding(.leading, 30)

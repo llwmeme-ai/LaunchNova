@@ -9,7 +9,7 @@ struct PageIndicatorView: View {
 
     var body: some View {
         if pageCount > 1 {
-            HStack(spacing: DesignSystem.Metrics.pageDotSpacing) {
+            HStack(spacing: 0) {
                 ForEach(0..<pageCount, id: \.self) { idx in
                     Button {
                         withAnimation(DesignSystem.Motion.standard) {
@@ -23,15 +23,18 @@ struct PageIndicatorView: View {
                                 height: DesignSystem.Metrics.pageDotDiameter
                             )
                             .scaleEffect(idx == currentPage ? 1.12 : 1.0)
+                            .frame(width: DesignSystem.Metrics.pageDotDiameter + DesignSystem.Metrics.pageDotSpacing, height: 22)
+                            .contentShape(Rectangle())
                             .animation(isSnapshotMode ? nil : DesignSystem.Motion.quick, value: currentPage)
                     }
                     .buttonStyle(.plain)
-                    .contentShape(Rectangle().inset(by: -4))
+                    .accessibilityLabel("第 \(idx + 1) 页，共 \(pageCount) 页")
+                    .accessibilityAddTraits(idx == currentPage ? .isSelected : [])
                 }
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .novaGlass(in: Capsule(), isSnapshotMode: isSnapshotMode)
+            .padding(.vertical, 3)
+            .novaGlass(in: Capsule(), darkness: 0.44, isSnapshotMode: isSnapshotMode)
         }
     }
 }

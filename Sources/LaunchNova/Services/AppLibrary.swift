@@ -59,8 +59,7 @@ final class AppLibrary {
     func loadSynchronouslyForSnapshot() {
         let dirs = AppScanner.defaultScanDirectories() + preferences.customScanPaths
         let scanned = AppScanner.scan(directories: dirs)
-        applyScannedApps(scanned, markNewAsBadge: false)
-        usageStore.seedFromSpotlight(apps: scanned)
+        applyScannedApps(scanned, markNewAsBadge: false, persist: false)
         usageSnapshot = usageStore.allRecords()
     }
 
@@ -84,24 +83,27 @@ final class AppLibrary {
     }
 
     /// 更新布局并原子持久化
-    func commitLayout(_ newLayout: Layout, saveToDisk: Bool = true) {
+    func commitLayout(_ newLayout: Layout) {
+        let customizationsChanged = layout.customizations != newLayout.customizations
         layout = newLayout
         layoutRevision += 1
-        rebuildSearchIndex()
-        if saveToDisk {
-            try? persistence.saveLayout(newLayout)
-        }
+        // 网格重排与文件夹移动不改变应用搜索词。
+        if customizationsChanged { rebuildSearchIndex() }
+        try? persistence.saveLayout(newLayout)
     }
 
     /// 在高影响操作前留存自动快照
-    func createAutoSnapshot(reason: String) {
-        _ = try? snapshotStore.createSnapshot(layout: layout, reason: reason)
+    func createAutoSnapshot(reason: String) throws {
+        _ = try snapshotStore.createSnapshot(layout: layout, reason: reason)
     }
 
     /// 记录一次由启动台发起的启动，同时清除该应用的“新安装”标记
     func recordAppLaunch(_ app: AppRecord) {
-        usageStore.recordLaunch(appID: app.id)
-        usageSnapshot = usageStore.allRecords()
+        // 冷启动由工作区的启动通知计数，这里只记录切换回已运行的应用。
+        if isRunning(app) {
+            usageStore.recordLaunch(appID: app.id)
+            usageSnapshot = usageStore.allRecords()
+        }
         if layout.isAppNew(app.id) {
             let updated = LayoutEngine.clearNewBadge(layout, appID: app.id)
             commitLayout(updated)
@@ -141,7 +143,7 @@ final class AppLibrary {
 
     // MARK: - 内部实现
 
-    private func applyScannedApps(_ scanned: [AppRecord], markNewAsBadge: Bool) {
+    func applyScannedApps(_ scanned: [AppRecord], markNewAsBadge: Bool, persist: Bool = true) {
         allApps = scanned
         appsByID = Dictionary(uniqueKeysWithValues: scanned.map { ($0.id, $0) })
 
@@ -153,7 +155,7 @@ final class AppLibrary {
         )
         if reconciled.pages != layout.pages || reconciled.customizations != layout.customizations {
             layout = reconciled
-            try? persistence.saveLayout(reconciled)
+            if persist { try? persistence.saveLayout(reconciled) }
         }
         layoutRevision += 1
         rebuildSearchIndex()

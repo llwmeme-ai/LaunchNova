@@ -76,13 +76,13 @@ struct UninstallView: View {
                     Text(viewModel.library.layout.displayName(for: app))
                         .font(.headline)
                     Text(app.path)
-                        .font(.caption)
+                        .font(DesignSystem.Typography.sectionCaption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                     if let ver = app.version {
                         Text("版本 \(ver)")
-                            .font(.caption2)
+                            .font(DesignSystem.Typography.sectionCaption)
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -108,7 +108,7 @@ struct UninstallView: View {
             if let report, report.containersAccessDenied {
                 HStack {
                     Label("未授予完全磁盘访问权限，可能无法扫描 ~/Library/Containers 中的沙盒残留。", systemImage: "lock.shield")
-                        .font(.caption)
+                        .font(DesignSystem.Typography.sectionCaption)
                         .foregroundStyle(.secondary)
                     Spacer()
                     Button("交互式去授权") {
@@ -145,7 +145,7 @@ struct UninstallView: View {
                                                 Text(URL(fileURLWithPath: item.path).lastPathComponent)
                                                     .lineLimit(1)
                                                 Text(item.path)
-                                                    .font(.caption2)
+                                                    .font(DesignSystem.Typography.sectionCaption)
                                                     .foregroundStyle(.secondary)
                                                     .lineLimit(1)
                                                     .truncationMode(.middle)
@@ -154,12 +154,12 @@ struct UninstallView: View {
                                         Spacer()
                                         if item.requiresAdmin {
                                             Image(systemName: "lock.fill")
-                                                .font(.caption2)
+                                                .font(DesignSystem.Typography.sectionCaption)
                                                 .foregroundStyle(.secondary)
                                                 .help("需要管理员密码")
                                         }
                                         Text(ByteCountFormatter.string(fromByteCount: item.sizeBytes, countStyle: .file))
-                                            .font(.caption.monospacedDigit())
+                                            .font(DesignSystem.Typography.sectionCaption.monospacedDigit())
                                             .foregroundStyle(.secondary)
                                     }
                                 }
@@ -172,7 +172,7 @@ struct UninstallView: View {
 
             if let statusText {
                 Text(statusText)
-                    .font(.caption)
+                    .font(DesignSystem.Typography.sectionCaption)
                     .foregroundStyle(.secondary)
             }
 
@@ -180,7 +180,7 @@ struct UninstallView: View {
 
             HStack {
                 Text("已选 \(selectedItems.count) 项 · 预计释放 \(ByteCountFormatter.string(fromByteCount: selectedTotalBytes, countStyle: .file))")
-                    .font(.caption)
+                    .font(DesignSystem.Typography.sectionCaption)
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button(L("common.cancel")) { onClose() }
@@ -208,7 +208,7 @@ struct UninstallView: View {
             let scanned = LeftoverScanner.scan(app: targetApp)
             DispatchQueue.main.async {
                 self.report = scanned
-                self.selectedIDs = Set(scanned.items.map(\.id))
+                self.selectedIDs = Set(scanned.items.filter(\.selectedByDefault).map(\.id))
                 self.isScanning = false
             }
         }

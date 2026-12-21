@@ -3,7 +3,7 @@ import LaunchNovaCore
 
 /// 展开的文件夹通透玻璃面板：
 /// - 从被点击文件夹的精确屏幕中心发散展开到屏幕中央，关闭时原路聚拢飞回原位
-/// - 采用零透镜形变的通透晶体玻璃面（不变灰、不扭曲背后壁纸、彻底消除背景抖动）
+/// - 中性磨砂材质透出背后的壁纸，按可见应用行数收紧面板
 /// - 支持触控板双指上下平滑滚动、标题内联编辑、拖出边界移出文件夹与局部悬停优化
 struct OpenFolderView: View {
     let folder: Folder
@@ -11,40 +11,61 @@ struct OpenFolderView: View {
     let interaction: InteractionController
     let containerSize: CGSize
 
-    @State private var editingTitle: String = ""
     @FocusState private var isTitleFocused: Bool
-
-    private let columns = 4
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     private var visibleApps: [AppRecord] {
         viewModel.library.layout.visibleAppIDs(in: folder)
             .compactMap { viewModel.library.appsByID[$0] }
     }
 
+    /// 壁纸缓存中已有模糊时，降低第二层材质的覆盖度，保留原来的色块和明暗。
+    private var materialOpacity: Double {
+        guard let wallpaper = viewModel.wallpaper,
+              !wallpaper.needsDarkLabels(dimAmount: viewModel.preferences.dimAmount) else { return 1 }
+        return 1 - 0.68 * min(1, viewModel.preferences.blurRadius / 36)
+    }
+
     private var rimGradient: LinearGradient {
         LinearGradient(
             colors: [
-                Color.white.opacity(0.34),
-                Color.white.opacity(0.12),
-                Color.white.opacity(0.22)
+                Color.white.opacity(0.50),
+                Color.white.opacity(0.24),
+                Color.white.opacity(0.38)
             ],
             startPoint: .topLeading,
             endPoint: .bottomTrailing
         )
     }
 
+    private var folderTitle: some View {
+        TextField("", text: Binding(
+            get: { viewModel.title(for: folder) },
+            set: { viewModel.editFolderTitle($0, for: folder.id) }
+        ))
+            .textFieldStyle(.plain)
+            .font(DesignSystem.Typography.folderTitle)
+            .foregroundStyle(DesignSystem.Palette.labelPrimary)
+            .shadow(color: DesignSystem.Palette.labelShadow, radius: 2, x: 0, y: 1)
+            .multilineTextAlignment(.center)
+            .focused($isTitleFocused)
+            .onSubmit {
+                viewModel.commitFolderTitle(for: folder.id)
+                isTitleFocused = false
+            }
+            .padding(.horizontal, 32)
+    }
+
     var body: some View {
-        let panelW = min(max(560, containerSize.width * 0.50), 780)
-        let panelH = min(max(440, containerSize.height * 0.58), 600)
-        let panelRect = CGRect(
-            x: (containerSize.width - panelW) / 2,
-            y: (containerSize.height - panelH) / 2,
-            width: panelW,
-            height: panelH
+        let apps = visibleApps
+        let metrics = FolderPanelMetrics(
+            container: containerSize, appCount: apps.count,
+            iconSize: CGFloat(viewModel.preferences.iconSize),
+            labelSize: CGFloat(viewModel.preferences.labelFontSize),
+            showLabels: viewModel.preferences.showLabels
         )
-        let tintColor = Color(hex: folder.colorHex)
-        let iconSize: CGFloat = min(84, max(64, CGFloat(viewModel.preferences.iconSize) * 0.85))
-        let labelMaxW = max(iconSize + 32, (panelW - 96) / CGFloat(columns))
+        let column = GridItem(.fixed(metrics.cellWidth), spacing: FolderPanelMetrics.columnSpacing)
+        let columns = min(FolderPanelMetrics.columns, max(1, apps.count))
 
         // 计算从被点击文件夹中心到屏幕中心的起点偏移量
         let origin = viewModel.openFolderOrigin ?? CGPoint(x: containerSize.width / 2, y: containerSize.height / 2)
@@ -59,61 +80,62 @@ struct OpenFolderView: View {
                 .frame(width: containerSize.width, height: containerSize.height)
                 .contentShape(Rectangle())
                 .onTapGesture {
-                    commitTitleIfNeeded()
                     viewModel.closeOpenFolder()
                 }
 
-            VStack(spacing: DesignSystem.Spacing.md) {
-                // 顶部固定：可直接编辑的文件夹标题
-                TextField("", text: $editingTitle)
-                    .textFieldStyle(.plain)
-                    .font(DesignSystem.Typography.folderTitle)
-                    .foregroundStyle(DesignSystem.Palette.labelPrimary)
-                    .shadow(color: DesignSystem.Palette.labelShadow, radius: 2, x: 0, y: 1)
-                    .multilineTextAlignment(.center)
-                    .focused($isTitleFocused)
-                    .onSubmit {
-                        commitTitleIfNeeded()
-                        isTitleFocused = false
-                    }
-                    .padding(.top, 24)
-                    .padding(.horizontal, 32)
+            VStack(spacing: 0) {
+                if !metrics.isSingleRow {
+                    folderTitle
+                        .padding(.top, DesignSystem.Spacing.md)
+                        .frame(height: FolderPanelMetrics.headerHeight)
+                }
 
                 // 原生垂直滚动网格：支持触控板双指上下滑动与惯性回弹
                 ScrollView(.vertical, showsIndicators: true) {
                     LazyVGrid(
-                        columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: columns),
-                        spacing: 20
+                        columns: Array(repeating: column, count: columns),
+                        spacing: FolderPanelMetrics.rowSpacing
                     ) {
-                        ForEach(visibleApps, id: \.id) { app in
+                        ForEach(apps, id: \.id) { app in
                             FolderInnerAppCell(
                                 app: app,
                                 folder: folder,
-                                panelRect: panelRect,
-                                iconSize: iconSize,
-                                labelMaxW: labelMaxW,
+                                panelRect: metrics.panelRect,
+                                iconSize: metrics.iconSize,
+                                labelMaxW: metrics.cellWidth - 12,
                                 viewModel: viewModel,
                                 interaction: interaction
                             )
+                            .frame(height: metrics.rowHeight)
                         }
                     }
-                    .padding(.horizontal, 28)
-                    .padding(.top, 8)
-                    .padding(.bottom, 24)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, FolderPanelMetrics.gridInset)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(height: metrics.viewportHeight)
+                .modifier(VerticalScrollHint(footerHeight: metrics.footerHeight))
             }
-            .frame(width: panelW, height: panelH)
-            // 采用零透镜形变的清澈通透晶体玻璃面：既清透优雅不变灰，又绝不在缩放时拉扯扭曲背后壁纸
+            .frame(width: metrics.panelRect.width, height: metrics.panelRect.height)
             .background {
-                panelShape
-                    .fill(tintColor?.opacity(0.18) ?? Color.white.opacity(0.09))
-                    .background(panelShape.fill(Color.black.opacity(0.06)))
+                if reduceTransparency {
+                    panelShape.fill(Color(white: 0.22))
+                } else {
+                    panelShape.fill(.ultraThinMaterial).opacity(materialOpacity)
+                    panelShape.fill(Color(white: 0.17).opacity(0.18))
+                }
+                if let tint = Color(hex: folder.colorHex) {
+                    panelShape.fill(tint.opacity(0.08))
+                }
+                panelShape.fill(LinearGradient(
+                    colors: [.white.opacity(0.09), .white.opacity(0.025), .black.opacity(0.045)],
+                    startPoint: .topLeading, endPoint: .bottomTrailing
+                ))
             }
             .clipShape(panelShape)
             .overlay(
                 panelShape
-                    .strokeBorder(rimGradient, lineWidth: 1.0)
+                    .strokeBorder(rimGradient, lineWidth: 0.85)
                     .allowsHitTesting(false)
             )
             .compositingGroup()
@@ -123,6 +145,11 @@ struct OpenFolderView: View {
                 x: 0,
                 y: 8
             )
+            .overlay(alignment: .top) {
+                if metrics.isSingleRow {
+                    folderTitle.offset(y: -56)
+                }
+            }
             // 从被点击文件夹图标精确位置发散放大到中央，关闭时原路缩回
             .scaleEffect(expanded ? 1.0 : 0.18)
             .offset(
@@ -142,22 +169,11 @@ struct OpenFolderView: View {
         }
         .frame(width: containerSize.width, height: containerSize.height)
         .onAppear {
-            editingTitle = folder.name
             // 下一帧触发从文件夹原位发散展开的弹簧过渡
             DispatchQueue.main.async {
-                viewModel.isFolderExpanded = true
+                viewModel.expandFolderIfCurrent(folder.id)
             }
         }
-        .onDisappear {
-            commitTitleIfNeeded()
-        }
-    }
-
-    private func commitTitleIfNeeded() {
-        let trimmed = editingTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed != folder.name else { return }
-        let updated = LayoutEngine.renameFolder(viewModel.library.layout, folderID: folder.id, name: trimmed)
-        viewModel.applyLayoutChange(updated)
     }
 }
 
@@ -197,7 +213,7 @@ private struct FolderInnerAppCell: View {
             viewModel.launchApp(app)
         }
         .gesture(
-            DragGesture(minimumDistance: 12, coordinateSpace: .global)
+            DragGesture(minimumDistance: 12, coordinateSpace: .named("launcherRoot"))
                 .onChanged { value in
                     let pt = value.location
                     if !panelRect.insetBy(dx: -10, dy: -10).contains(pt) {
@@ -218,9 +234,6 @@ private struct FolderInnerAppCell: View {
                     isVisibleIndex: true
                 )
                 viewModel.applyLayoutChange(updated)
-                if updated.folder(withID: folder.id) == nil {
-                    viewModel.dismissOpenFolderImmediately()
-                }
             }
             Divider()
             Button(L("context.show_in_finder")) {

@@ -23,12 +23,21 @@ struct PageView: View {
 
                 let isAppItem = (item.appIDValue != nil)
                 tileView(for: item, isDropTarget: isDropTarget)
+                    .accessibilityAction {
+                        switch item {
+                        case .app(let id):
+                            if let app = viewModel.library.appsByID[id] { viewModel.launchApp(app) }
+                        case .folder(let folder):
+                            viewModel.openFolder(folder.id, from: metrics.iconCenter(forIndex: idx))
+                        }
+                    }
                     .opacity(isBeingDragged ? 0.22 : 1.0)
                     .editJiggle(active: isAppItem && viewModel.isEditMode && !isSnapshotMode && !isBeingDragged, seed: item.id)
                     .overlay(alignment: .topLeading) {
                         if viewModel.isEditMode && !isSnapshotMode && !isBeingDragged {
-                            editCornerBadge(for: item)
-                                .offset(x: 4, y: 2)
+                            if case .app(let id) = item, let app = viewModel.library.appsByID[id] {
+                                EditAppBadge(app: app, viewModel: viewModel)
+                            }
                         }
                     }
                     .position(x: center.x, y: center.y)
@@ -45,7 +54,7 @@ struct PageView: View {
     private func tileView(for item: LayoutItem, isDropTarget: Bool) -> some View {
         let layout = viewModel.library.layout
         let iconSize = metrics.effectiveIconSize
-        let labelMaxW = max(iconSize + 44, metrics.cellWidth * 0.90)
+        let labelMaxW = metrics.cellWidth - 16
         let labelFontSize = CGFloat(viewModel.preferences.labelFontSize)
         let showLabels = viewModel.preferences.showLabels
 
@@ -90,37 +99,50 @@ struct PageView: View {
             )
         }
     }
+}
 
-    @ViewBuilder
-    private func editCornerBadge(for item: LayoutItem) -> some View {
-        switch item {
-        case .app(let appID):
-            if let app = viewModel.library.appsByID[appID] {
-                Button {
-                    if app.isSystemApp {
-                        let updated = LayoutEngine.setHidden(
-                            viewModel.library.layout,
-                            appIDs: [app.id],
-                            hidden: true,
-                            capacity: viewModel.preferences.pageCapacity
-                        )
-                        viewModel.applyLayoutChange(updated)
-                    } else {
-                        viewModel.onRequestUninstall?(app)
-                    }
-                } label: {
-                    Image(systemName: app.isSystemApp ? "minus" : "xmark")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 22, height: 22)
-                        .background(Circle().fill(Color.black.opacity(0.62)))
-                        .overlay(Circle().strokeBorder(Color.white.opacity(0.35), lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-                .help(app.isSystemApp ? L("context.hide") : L("context.uninstall"))
+/// 编辑时只有角标按钮透传，图标本身仍交给拖动控制器。
+struct EditBadgeRects: PreferenceKey {
+    static let defaultValue: [CGRect] = []
+    static func reduce(value: inout [CGRect], nextValue: () -> [CGRect]) {
+        value.append(contentsOf: nextValue())
+    }
+}
+
+struct EditAppBadge: View {
+    let app: AppRecord
+    let viewModel: LauncherViewModel
+
+    var body: some View {
+        Button {
+            if app.isSystemApp {
+                let updated = LayoutEngine.setHidden(
+                    viewModel.library.layout,
+                    appIDs: [app.id],
+                    hidden: true,
+                    capacity: viewModel.preferences.pageCapacity
+                )
+                viewModel.applyLayoutChange(updated)
+            } else {
+                viewModel.onRequestUninstall?(app)
             }
-        case .folder:
-            EmptyView()
+        } label: {
+            Image(systemName: app.isSystemApp ? "minus" : "xmark")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 22, height: 22)
+                .background(Circle().fill(Color.black.opacity(0.62)))
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.35), lineWidth: 1))
         }
+        .buttonStyle(.plain)
+        .help(app.isSystemApp ? L("context.hide") : L("context.uninstall"))
+        .background {
+            if viewModel.preferences.displayMode == .fullScreenPaged {
+                GeometryReader { geo in
+                    Color.clear.preference(key: EditBadgeRects.self, value: [geo.frame(in: .named("launcherRoot"))])
+                }
+            }
+        }
+        .offset(x: 4, y: 2)
     }
 }

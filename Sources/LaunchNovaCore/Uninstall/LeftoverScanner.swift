@@ -23,6 +23,11 @@ public struct LeftoverItem: Identifiable, Hashable, Sendable {
     public let sizeBytes: Int64
     public let requiresAdmin: Bool
 
+    /// 共享目录和启动项可能同时服务于多个应用，需要用户主动选择。
+    public var selectedByDefault: Bool {
+        category != .groupContainers && category != .launchItems
+    }
+
     public init(path: String, category: LeftoverCategory, sizeBytes: Int64, requiresAdmin: Bool) {
         self.id = path
         self.path = path
@@ -75,10 +80,14 @@ public enum LeftoverScanner {
         appendIfExists(app.path, category: .application)
 
         // 构建匹配关键词（Bundle ID、应用名、英文名）
-        let bid = app.bundleID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        func validComponent(_ value: String) -> Bool {
+            value.count >= 2 && value != ".." && !value.contains("/") && !value.contains("\0")
+        }
+        let rawID = app.bundleID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let bid = validComponent(rawID) ? rawID : ""
         let bidLower = bid.lowercased()
         let appStem = URL(fileURLWithPath: app.path).deletingPathExtension().lastPathComponent
-        let candidateNames = Array(Set([bid, app.name, app.englishName ?? "", appStem].filter { $0.count >= 2 }))
+        let candidateNames = Array(Set([bid, app.name, app.englishName ?? "", appStem].filter(validComponent)))
 
         // 2. 精确子路径匹配
         for name in candidateNames {
@@ -97,27 +106,28 @@ public enum LeftoverScanner {
             appendIfExists("\(userLib)/Cookies/\(bid).binarycookies", category: .caches)
             appendIfExists("\(userLib)/Application Scripts/\(bid)", category: .scripts)
 
-            // 3. 前缀/包含扫描（ByHost / Group Containers / LaunchAgents / LaunchDaemons）
+            // 3. 按标识符边界扫描主机偏好、共享容器和启动项
             scanMatchingChildren(in: "\(userLib)/Preferences/ByHost", category: .preferences) { name in
-                name.lowercased().hasPrefix(bidLower + ".")
+                let lower = name.lowercased()
+                guard lower.hasPrefix(bidLower + "."), lower.hasSuffix(".plist") else { return false }
+                let host = lower.dropFirst(bidLower.count + 1).dropLast(6)
+                return UUID(uuidString: String(host)) != nil
             }
 
-            // Group Containers：匹配包含 bid 或去掉团队前缀后的子串
-            let bidParts = bidLower.split(separator: ".")
-            let suffixToken = bidParts.count >= 2 ? bidParts.suffix(2).joined(separator: ".") : bidLower
+            // 只匹配完整标识符，避免将同厂商的相似名称归为当前应用。
             scanMatchingChildren(in: "\(userLib)/Group Containers", category: .groupContainers) { name in
                 let lower = name.lowercased()
-                return lower.contains(bidLower) || (!suffixToken.isEmpty && suffixToken.count >= 5 && lower.contains(suffixToken))
+                return lower == bidLower || lower.hasSuffix("." + bidLower)
             }
 
             scanMatchingChildren(in: "\(userLib)/LaunchAgents", category: .launchItems) { name in
-                name.lowercased().contains(bidLower)
+                name.lowercased().hasPrefix(bidLower + ".") && name.lowercased().hasSuffix(".plist")
             }
             scanMatchingChildren(in: "\(systemLibraryDirectory)/LaunchAgents", category: .launchItems) { name in
-                name.lowercased().contains(bidLower)
+                name.lowercased().hasPrefix(bidLower + ".") && name.lowercased().hasSuffix(".plist")
             }
             scanMatchingChildren(in: "\(systemLibraryDirectory)/LaunchDaemons", category: .launchItems) { name in
-                name.lowercased().contains(bidLower)
+                name.lowercased().hasPrefix(bidLower + ".") && name.lowercased().hasSuffix(".plist")
             }
         }
 

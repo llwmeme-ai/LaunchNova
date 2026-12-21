@@ -130,7 +130,7 @@ struct SettingsRootView: View {
                     set: { viewModel.preferences.hideDockWhenActive = $0 }
                 ))
                 Text("默认不隐藏程序坞，且会自动避让底部程序坞并无缝隐藏顶部系统状态栏。")
-                    .font(.caption)
+                    .font(DesignSystem.Typography.sectionCaption)
                     .foregroundStyle(.secondary)
 
                 Toggle("在搜索结果中显示隐藏的应用", isOn: Binding(
@@ -158,12 +158,12 @@ struct SettingsRootView: View {
                 Section("网格与图标") {
                     Stepper("行数：\(viewModel.preferences.rows)", value: Binding(
                         get: { viewModel.preferences.rows },
-                        set: { viewModel.preferences.rows = $0 }
+                        set: { viewModel.updateGrid(rows: $0) }
                     ), in: 3...10)
 
                     Stepper("列数：\(viewModel.preferences.columns)", value: Binding(
                         get: { viewModel.preferences.columns },
-                        set: { viewModel.preferences.columns = $0 }
+                        set: { viewModel.updateGrid(columns: $0) }
                     ), in: 3...10)
 
                     HStack {
@@ -171,7 +171,7 @@ struct SettingsRootView: View {
                         Slider(value: Binding(
                             get: { viewModel.preferences.iconSize },
                             set: { viewModel.preferences.iconSize = $0 }
-                        ), in: 48...144, step: 4)
+                        ), in: 48...160, step: 4)
                         Text("\(Int(viewModel.preferences.iconSize)) pt")
                             .monospacedDigit()
                             .frame(width: 46, alignment: .trailing)
@@ -188,7 +188,7 @@ struct SettingsRootView: View {
                             Slider(value: Binding(
                                 get: { viewModel.preferences.labelFontSize },
                                 set: { viewModel.preferences.labelFontSize = $0 }
-                            ), in: 10...17, step: 1)
+                            ), in: 10...18, step: 1)
                             Text("\(Int(viewModel.preferences.labelFontSize)) pt")
                                 .monospacedDigit()
                                 .frame(width: 46, alignment: .trailing)
@@ -265,14 +265,14 @@ struct SettingsRootView: View {
                 }
             }
             .formStyle(.grouped)
+            .modifier(VerticalScrollHint())
 
             Divider()
 
             // 右侧实时缩略预览
             VStack(spacing: 12) {
                 Text("实时预览")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
+                    .font(.headline)
 
                 appearanceThumbnailPreview
                     .frame(width: 210, height: 142)
@@ -284,8 +284,15 @@ struct SettingsRootView: View {
                     .shadow(color: Color.black.opacity(0.18), radius: 10, x: 0, y: 4)
 
                 Text("\(viewModel.preferences.rows) 行 × \(viewModel.preferences.columns) 列 · 每页 \(viewModel.preferences.pageCapacity) 项")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(DesignSystem.Typography.sectionCaption)
+                    .foregroundStyle(.primary.opacity(0.82))
+
+                if viewModel.preferences.showLabels {
+                    Text("LaunchNova 启动台")
+                        .novaTileLabel(size: CGFloat(viewModel.preferences.labelFontSize))
+                        .frame(width: 210, height: 52)
+                        .background(DesignSystem.Palette.windowGradient, in: RoundedRectangle(cornerRadius: 12))
+                }
 
                 Spacer()
             }
@@ -305,8 +312,8 @@ struct SettingsRootView: View {
                     .font(.system(size: 18))
                     .foregroundStyle(selected ? Color.accentColor : .secondary)
                 Text(title)
-                    .font(.caption)
-                    .foregroundStyle(selected ? .primary : .secondary)
+                    .font(DesignSystem.Typography.sectionCaption)
+                    .foregroundStyle(.primary.opacity(selected ? 1 : 0.82))
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 10)
@@ -320,6 +327,29 @@ struct SettingsRootView: View {
             )
         }
         .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private func previewIcon(_ item: LayoutItem, size: CGFloat) -> some View {
+        switch item {
+        case .folder(let folder):
+            Image(systemName: "folder.fill")
+                .resizable()
+                .scaledToFit()
+                .foregroundStyle(.white)
+                .padding(size * 0.15)
+                .background((Color(hex: folder.colorHex) ?? .blue).opacity(0.85),
+                            in: RoundedRectangle(cornerRadius: size * 0.24))
+        case .app(let id):
+            if let app = viewModel.library.appsByID[id],
+               let image = viewModel.library.iconProvider.cachedIcon(
+                for: app, customIconFile: viewModel.library.layout.customizations[id]?.customIconFile, pixelSize: 256
+               ) {
+                Image(nsImage: image).resizable().interpolation(.high)
+            } else {
+                RoundedRectangle(cornerRadius: size * 0.24).fill(Color.white.opacity(0.55))
+            }
+        }
     }
 
     private var appearanceThumbnailPreview: some View {
@@ -336,26 +366,39 @@ struct SettingsRootView: View {
                     .fill(Color.white.opacity(0.22))
                     .frame(width: 72, height: 9)
 
-                let cols = min(viewModel.preferences.columns, 7)
-                let rows = min(viewModel.preferences.rows, 5)
-                let cellSize: CGFloat = max(8, min(16, CGFloat(viewModel.preferences.iconSize) * 0.14))
-                VStack(spacing: 5) {
-                    ForEach(0..<rows, id: \.self) { _ in
-                        HStack(spacing: 6) {
-                            ForEach(0..<cols, id: \.self) { _ in
-                                RoundedRectangle(cornerRadius: cellSize * 0.24, style: .continuous)
-                                    .fill(Color.white.opacity(0.72))
-                                    .frame(width: cellSize, height: cellSize)
+                let cols = viewModel.preferences.columns
+                let rows = viewModel.preferences.rows
+                let width = 172 / CGFloat(cols)
+                let height = 88 / CGFloat(rows)
+                let side = min(CGFloat(viewModel.preferences.iconSize) * 0.16, width * 0.78, height * 0.88)
+                let items = viewModel.appearancePreviewItems
+                VStack(spacing: 0) {
+                    ForEach(0..<rows, id: \.self) { row in
+                        HStack(spacing: 0) {
+                            ForEach(0..<cols, id: \.self) { col in
+                                let index = row * cols + col
+                                Group {
+                                    if items.indices.contains(index) {
+                                        previewIcon(items[index], size: side)
+                                    } else {
+                                        Color.clear
+                                    }
+                                }
+                                .frame(width: side, height: side)
+                                .frame(width: width, height: height)
                             }
                         }
                     }
                 }
+                .accessibilityHidden(true)
 
-                if viewModel.preferences.displayMode == .fullScreenPaged {
+                if viewModel.preferences.displayMode == .fullScreenPaged && viewModel.pageCount > 1 {
+                    let start = min(max(0, viewModel.currentPage - 4), max(0, viewModel.pageCount - 9))
                     HStack(spacing: 3) {
-                        Circle().fill(Color.white.opacity(0.9)).frame(width: 3, height: 3)
-                        Circle().fill(Color.white.opacity(0.35)).frame(width: 3, height: 3)
-                        Circle().fill(Color.white.opacity(0.35)).frame(width: 3, height: 3)
+                        ForEach(start..<min(start + 9, viewModel.pageCount), id: \.self) { index in
+                            Circle().fill(Color.white.opacity(index == viewModel.currentPage ? 0.95 : 0.40))
+                                .frame(width: 3, height: 3)
+                        }
                     }
                 }
             }
@@ -428,7 +471,7 @@ struct SettingsRootView: View {
                             .fill(active ? Color.green : Color.orange)
                             .frame(width: 8, height: 8)
                         Text(active ? "手势/按键监听运行中：捏合唤醒，张开或再次捏合收起关闭" : "等待“辅助功能”权限（授予后自动生效，无需重启）")
-                            .font(.caption)
+                            .font(DesignSystem.Typography.sectionCaption)
                             .foregroundStyle(active ? Color.secondary : Color.orange)
                         if !active {
                             Spacer()
@@ -439,7 +482,7 @@ struct SettingsRootView: View {
                         }
                     } else {
                         Text("开启后：多指捏合唤醒启动台，张开或再次收拢即可取消唤醒。")
-                            .font(.caption)
+                            .font(DesignSystem.Typography.sectionCaption)
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -461,7 +504,7 @@ struct SettingsRootView: View {
                         }
                     Spacer()
                     Text(lastProbeLog)
-                        .font(.caption.monospaced())
+                        .font(DesignSystem.Typography.sectionCaption.monospaced())
                         .foregroundStyle(.secondary)
                 }
             }
@@ -490,7 +533,7 @@ struct SettingsRootView: View {
 
                     if HotCornerMonitor.conflictsWithSystemHotCorner(viewModel.preferences.hotCorner, modifiersRaw: viewModel.preferences.hotCornerModifiers) {
                         Label("当前角落与系统触发角设置冲突，建议勾选一个修饰键（如 ⌘ 或 ⌥）避开冲突。", systemImage: "exclamationmark.triangle.fill")
-                            .font(.caption)
+                            .font(DesignSystem.Typography.sectionCaption)
                             .foregroundStyle(.orange)
                     }
                 }
@@ -562,7 +605,7 @@ struct SettingsRootView: View {
                         Text("整理布局与一键智能分类")
                             .font(.body)
                         Text("支持跨页紧凑整理、按 Apple 分类自动建中文文件夹（带预览与自动快照）。")
-                            .font(.caption)
+                            .font(DesignSystem.Typography.sectionCaption)
                             .foregroundStyle(.secondary)
                     }
                     Spacer()

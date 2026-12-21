@@ -9,8 +9,9 @@ struct DragSessionState: Equatable {
     let startPoint: CGPoint
     var currentPoint: CGPoint
     var dropFolderTargetID: String?
-    /// 若是从打开的文件夹内部拖出，记录源文件夹 ID
-    var sourceFolderID: UUID?
+    let sourceFolderID: UUID?
+    let sourcePage: Int
+    let layoutRevision: Int
 }
 
 /// 框选会话状态（⌘ + 拖拽空白处）
@@ -41,12 +42,17 @@ final class InteractionController {
     private var mouseDownPoint: CGPoint?
     private var mouseDownItem: LayoutItem?
     private var mouseDownModifiers: NSEvent.ModifierFlags = []
-    private var dragOriginalLayout: LaunchNovaCore.Layout?
-    private var didStartDrag = false
+    private var didStartDrag: Bool { viewModel.dragSession != nil }
+    var isDraggingFromFolder: Bool { viewModel.dragSession?.sourceFolderID != nil }
+    var needsPanelDragEvents: Bool {
+        isDraggingFromFolder || (didStartDrag && viewModel.preferences.displayMode != .fullScreenPaged)
+    }
+    var scrollFolderFrames: [String: CGRect] = [:]
     private var didStartMarquee = false
 
     // 悬停定时器：长按进编辑、悬停图标中心建文件夹、贴边自动翻页
     private var longPressTask: Task<Void, Never>?
+    private var reorderTask: Task<Void, Never>?
     private var folderHoverTask: Task<Void, Never>?
     private var folderHoverCandidateID: String?
     private var edgeFlipTask: Task<Void, Never>?
@@ -88,13 +94,11 @@ final class InteractionController {
     // MARK: - 鼠标按下
 
     func handleMouseDown(at point: CGPoint, modifiers: NSEvent.ModifierFlags) {
+        cancelPointerInteraction()
         guard !viewModel.isSearching, viewModel.openFolderID == nil else { return }
 
-        cancelAllTimers()
         mouseDownPoint = point
         mouseDownModifiers = modifiers
-        didStartDrag = false
-        didStartMarquee = false
 
         let pageItems = currentPageItems()
         if let hit = currentMetrics.slot(at: point), hit.isOverTile, pageItems.indices.contains(hit.index) {
@@ -129,6 +133,26 @@ final class InteractionController {
             if !modifiers.contains(.command) {
                 viewModel.selectedItemIDs.removeAll()
             }
+        }
+    }
+
+    /// 滚动网格由 SwiftUI 提供按下的条目，不能按分页网格反推索引。
+    func beginScrollableAppDrag(appID: String, from start: CGPoint, at point: CGPoint) {
+        guard viewModel.preferences.displayMode != .fullScreenPaged, !didStartDrag,
+              !viewModel.isSearching, viewModel.openFolderID == nil else { return }
+        mouseDownPoint = start
+        mouseDownItem = .app(appID)
+        mouseDownModifiers = []
+        handleMouseDragged(at: point, modifiers: [])
+        if !didStartDrag { resetPointerInteraction() }
+    }
+
+    /// 滚动后按屏幕中的实际文件夹位置命中，排除被搜索栏或底部裁切的区域。
+    private func updateScrollableTarget(at point: CGPoint) {
+        let inViewport = point.y >= currentMetrics.gridRect.minY && point.y < currentMetrics.gridRect.maxY
+        let target = inViewport ? scrollFolderFrames.first { $0.value.contains(point) }?.key : nil
+        if target != viewModel.dragSession?.dropFolderTargetID {
+            viewModel.dragSession?.dropFolderTargetID = target
         }
     }
 
@@ -169,13 +193,12 @@ final class InteractionController {
             }
 
             guard let leadItem = mouseDownItem else { return }
-            didStartDrag = true
             viewModel.pressedItemID = nil
-            dragOriginalLayout = viewModel.library.layout
 
             // 若当前拖动条目在多选集合内，则按页面顺序打包整体拖动
             let draggingIDs: [String]
-            if viewModel.selectedItemIDs.contains(leadItem.id), viewModel.selectedItemIDs.count > 1 {
+            if viewModel.preferences.displayMode == .fullScreenPaged,
+               viewModel.selectedItemIDs.contains(leadItem.id), viewModel.selectedItemIDs.count > 1 {
                 let ordered = currentPageItems().map(\.id).filter { viewModel.selectedItemIDs.contains($0) }
                 draggingIDs = ordered.isEmpty ? [leadItem.id] : ordered
             } else {
@@ -188,7 +211,9 @@ final class InteractionController {
                 startPoint: start,
                 currentPoint: point,
                 dropFolderTargetID: nil,
-                sourceFolderID: nil
+                sourceFolderID: nil,
+                sourcePage: viewModel.currentPage,
+                layoutRevision: viewModel.library.layoutRevision
             )
         }
 
@@ -196,51 +221,64 @@ final class InteractionController {
         session.currentPoint = point
         viewModel.dragSession = session
 
-        handleEdgeFlipCheck(at: point)
-        handleDragHoverAndLiveReorder(at: point, session: session)
+        if viewModel.preferences.displayMode == .fullScreenPaged {
+            handleEdgeFlipCheck(at: point)
+            handleDragHoverAndLiveReorder(at: point, session: session)
+        } else {
+            updateScrollableTarget(at: point)
+        }
     }
 
     // MARK: - 鼠标松手
 
     func handleMouseUp(at point: CGPoint, modifiers: NSEvent.ModifierFlags) {
-        defer {
-            cancelAllTimers()
-            mouseDownPoint = nil
-            mouseDownItem = nil
-            viewModel.pressedItemID = nil
-            didStartDrag = false
-            didStartMarquee = false
-        }
+        defer { resetPointerInteraction() }
 
         guard !viewModel.isSearching, viewModel.openFolderID == nil else { return }
 
         // 1. 结束框选
-        if didStartMarquee {
-            viewModel.marqueeSelection = nil
-            return
-        }
+        if didStartMarquee { return }
 
         // 2. 结束拖拽
-        if didStartDrag, let session = viewModel.dragSession {
-            let original = dragOriginalLayout ?? viewModel.library.layout
-            dragOriginalLayout = nil
-
+        if let drag = viewModel.dragSession {
+            // 松手位置可能与最后一次拖动事件不同，提交前按实际落点重算。
+            guard drag.layoutRevision == viewModel.library.layoutRevision,
+                  viewModel.preferences.sortMode == .custom else { return }
+            if viewModel.preferences.displayMode == .fullScreenPaged {
+                handleDragHoverAndLiveReorder(at: point, session: drag, releasing: true)
+            } else {
+                updateScrollableTarget(at: point)
+            }
+            guard let session = viewModel.dragSession else { return }
+            let original = viewModel.library.layout
+            var final = viewModel.dragPreviewLayout ?? original
             if let targetID = session.dropFolderTargetID {
-                let merged = LayoutEngine.makeFolder(
-                    viewModel.library.layout,
+                // 拖回原文件夹相当于取消；丢弃经过其他格子时的临时重排。
+                final = original
+                if let source = session.sourceFolderID {
+                    guard targetID != "folder:\(source.uuidString)",
+                          let appID = original.folder(withID: source)?.appIDs.first(where: {
+                              LayoutItem.app($0).id == session.leadItemID
+                          }) else { return }
+                    // 临时放在末页之后，合并时移除，避免挤走原有满页中的其他条目。
+                    final = LayoutEngine.removeFromFolder(
+                        original, appID: appID, folderID: source,
+                        toPage: original.pages.count, index: 0, capacity: viewModel.preferences.pageCapacity
+                    )
+                }
+                final = LayoutEngine.makeFolder(
+                    final,
                     dragged: session.itemIDs,
                     onto: targetID,
                     name: L("launcher.untitled_folder"),
                     capacity: viewModel.preferences.pageCapacity
                 )
-                viewModel.commitPrecomputedLayout(original: original, final: merged)
                 viewModel.selectedItemIDs.removeAll()
-            } else {
-                // 已经在拖拽过程中实时重排，只需统一压入一次撤销栈并落盘
-                let finalLayout = viewModel.library.layout
-                viewModel.commitPrecomputedLayout(original: original, final: finalLayout)
             }
-            viewModel.dragSession = nil
+            viewModel.dragPreviewLayout = nil
+            if final.pages != original.pages {
+                viewModel.applyLayoutChange(final)
+            }
             return
         }
 
@@ -289,10 +327,13 @@ final class InteractionController {
 
     /// 当用户从展开的文件夹中把某个应用拖出文件夹面板边界时调用，关闭文件夹并无缝衔接主网格拖拽
     func beginExternalDragFromFolder(appID: String, folderID: UUID, at point: CGPoint) {
+        guard !didStartDrag, viewModel.openFolderID == folderID,
+              viewModel.library.layout.folder(withID: folderID)?.appIDs.contains(appID) == true else { return }
         guard viewModel.preferences.sortMode == .custom else {
             viewModel.showToast(L("launcher.drag_only_custom"))
             return
         }
+        viewModel.commitFolderTitle(for: folderID)
         let original = viewModel.library.layout
         let removed = LayoutEngine.removeFromFolder(
             original,
@@ -303,11 +344,10 @@ final class InteractionController {
             capacity: viewModel.preferences.pageCapacity,
             isVisibleIndex: true
         )
-        viewModel.library.commitLayout(removed, saveToDisk: false)
+        cancelAllTimers()
+        viewModel.dragPreviewLayout = removed
         viewModel.dismissOpenFolderImmediately()
 
-        dragOriginalLayout = original
-        didStartDrag = true
         mouseDownPoint = point
         mouseDownItem = .app(appID)
         viewModel.dragSession = DragSessionState(
@@ -316,8 +356,32 @@ final class InteractionController {
             startPoint: point,
             currentPoint: point,
             dropFolderTargetID: nil,
-            sourceFolderID: folderID
+            sourceFolderID: folderID,
+            sourcePage: viewModel.currentPage,
+            layoutRevision: viewModel.library.layoutRevision
         )
+        handleMouseDragged(at: point, modifiers: [])
+    }
+
+    /// Esc、窗口失焦或异常中断时放弃拖拽预览，不污染磁盘布局和撤销历史。
+    func cancelPointerInteraction() {
+        let sourcePage = viewModel.dragSession?.sourcePage
+        resetPointerInteraction()
+        if let sourcePage { viewModel.goToPage(sourcePage) }
+    }
+
+    private func resetPointerInteraction() {
+        cancelAllTimers()
+        mouseDownPoint = nil
+        mouseDownItem = nil
+        viewModel.pressedItemID = nil
+        didStartMarquee = false
+        viewModel.marqueeSelection = nil
+        viewModel.dragSession = nil
+        if viewModel.dragPreviewLayout != nil {
+            viewModel.dragPreviewLayout = nil
+            viewModel.clampCurrentPage()
+        }
     }
 
     // MARK: - 右键菜单
@@ -355,9 +419,13 @@ final class InteractionController {
             )
         }
 
+        presentContextMenu(menu, event: event, in: view)
+    }
+
+    func presentContextMenu(_ menu: NSMenu, event: NSEvent, in view: NSView) {
         windowController?.beginModalPresentation()
+        defer { windowController?.endModalPresentation() }
         NSMenu.popUpContextMenu(menu, with: event, for: view)
-        windowController?.endModalPresentation()
     }
 
     // MARK: - 滚轮与触控板翻页
@@ -477,14 +545,14 @@ final class InteractionController {
                         // 拖到最后一页右侧：自动新建一页并把被拖项移过去
                         let nextPage = self.viewModel.pageCount
                         let moved = LayoutEngine.move(
-                            self.viewModel.library.layout,
+                            self.viewModel.dragPreviewLayout ?? self.viewModel.library.layout,
                             ids: session.itemIDs,
                             toPage: nextPage,
                             index: 0,
                             capacity: self.viewModel.preferences.pageCapacity,
                             isVisibleIndex: true
                         )
-                        self.viewModel.library.commitLayout(moved, saveToDisk: false)
+                        self.viewModel.dragPreviewLayout = moved
                         self.viewModel.goToPage(nextPage)
                     }
                 }
@@ -493,55 +561,86 @@ final class InteractionController {
         }
     }
 
-    private func handleDragHoverAndLiveReorder(at point: CGPoint, session: DragSessionState) {
+    private func handleDragHoverAndLiveReorder(at point: CGPoint, session: DragSessionState, releasing: Bool = false) {
+        reorderTask?.cancel()
+        reorderTask = nil
         let pageItems = currentPageItems()
-        let draggedSet = Set(session.itemIDs)
 
-        // 检查是否停留在其他图标中心（准备建文件夹或合并进文件夹）
-        if let hit = currentMetrics.slot(at: point),
-           hit.isOverIconCenter,
-           pageItems.indices.contains(hit.index) {
-            let targetItem = pageItems[hit.index]
-            if !draggedSet.contains(targetItem.id) {
-                if folderHoverCandidateID != targetItem.id {
-                    folderHoverTask?.cancel()
-                    folderHoverCandidateID = targetItem.id
-                    folderHoverTask = Task { @MainActor [weak self] in
-                        try? await Task.sleep(for: .milliseconds(350))
-                        guard let self, !Task.isCancelled, self.didStartDrag else { return }
-                        withAnimation(DesignSystem.Motion.quick) {
-                            self.viewModel.dragSession?.dropFolderTargetID = targetItem.id
+        if let hit = currentMetrics.slot(at: point), pageItems.indices.contains(hit.index) {
+            let target = pageItems[hit.index]
+            if !session.itemIDs.contains(target.id) {
+                // 已有文件夹可直接接收应用，不要求在中心停留。文件夹之间的合并仍需悬停。
+                if case .folder = target, session.itemIDs.allSatisfy({ $0.hasPrefix("app:") }),
+                   currentMetrics.isOverFolderIcon(at: point, index: hit.index) {
+                    clearFolderHover()
+                    if session.dropFolderTargetID != target.id {
+                        viewModel.dragSession?.dropFolderTargetID = target.id
+                    }
+                    return
+                }
+
+                if hit.isOverIconCenter {
+                    if folderHoverCandidateID != target.id {
+                        clearFolderHover()
+                        viewModel.dragSession?.dropFolderTargetID = nil
+                        folderHoverCandidateID = target.id
+                        let page = viewModel.currentPage
+                        folderHoverTask = Task { @MainActor [weak self] in
+                            try? await Task.sleep(for: .milliseconds(350))
+                            guard let self, !Task.isCancelled, self.didStartDrag,
+                                  self.viewModel.currentPage == page, self.folderHoverCandidateID == target.id else { return }
+                            withAnimation(DesignSystem.Motion.quick) {
+                                self.viewModel.dragSession?.dropFolderTargetID = target.id
+                            }
                         }
                     }
+                    return
                 }
-                return
             }
         }
 
-        // 离开图标中心：取消建文件夹高亮，执行实时重排预览
-        folderHoverTask?.cancel()
-        folderHoverCandidateID = nil
-        if viewModel.dragSession?.dropFolderTargetID != nil {
-            viewModel.dragSession?.dropFolderTargetID = nil
-        }
+        clearFolderHover()
+        if session.dropFolderTargetID != nil { viewModel.dragSession?.dropFolderTargetID = nil }
 
         let targetSlot = currentMetrics.nearestSlotIndex(at: point, maxCount: pageItems.count)
-        let currentVisibleLeadIndex = pageItems.firstIndex(where: { $0.id == session.leadItemID })
-        if currentVisibleLeadIndex == targetSlot {
-            return
-        }
+        guard pageItems.firstIndex(where: { $0.id == session.leadItemID }) != targetSlot else { return }
 
+        // 穿过格子边缘时暂缓让位，避免指针尚未到达图标，目标就已被挤走。
+        // 在空位或松手时立即执行，停在间隙时才延时显示重排预览。
+        if releasing || !pageItems.indices.contains(targetSlot) {
+            previewMove(session, to: targetSlot)
+        } else {
+            let page = viewModel.currentPage
+            reorderTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(180))
+                guard let self, !Task.isCancelled, self.viewModel.currentPage == page,
+                      self.viewModel.dragSession?.currentPoint == point,
+                      self.viewModel.library.layoutRevision == session.layoutRevision else { return }
+                self.previewMove(session, to: targetSlot)
+            }
+        }
+    }
+
+    private func clearFolderHover() {
+        folderHoverTask?.cancel()
+        folderHoverTask = nil
+        folderHoverCandidateID = nil
+    }
+
+    private func previewMove(_ session: DragSessionState, to targetSlot: Int) {
+        let currentLayout = viewModel.dragPreviewLayout ?? viewModel.library.layout
         let previewLayout = LayoutEngine.move(
-            viewModel.library.layout,
+            currentLayout,
             ids: session.itemIDs,
             toPage: viewModel.currentPage,
             index: targetSlot,
             capacity: viewModel.preferences.pageCapacity,
             isVisibleIndex: true
         )
-        if previewLayout.pages != viewModel.library.layout.pages {
+        if previewLayout.pages != currentLayout.pages {
             withAnimation(DesignSystem.Motion.standard) {
-                viewModel.library.commitLayout(previewLayout, saveToDisk: false)
+                viewModel.dragPreviewLayout = previewLayout
+                viewModel.clampCurrentPage()
             }
         }
     }
@@ -549,9 +648,9 @@ final class InteractionController {
     private func cancelAllTimers() {
         longPressTask?.cancel()
         longPressTask = nil
-        folderHoverTask?.cancel()
-        folderHoverTask = nil
-        folderHoverCandidateID = nil
+        clearFolderHover()
+        reorderTask?.cancel()
+        reorderTask = nil
         edgeFlipTask?.cancel()
         edgeFlipTask = nil
         edgeFlipDirection = 0

@@ -1,0 +1,236 @@
+import XCTest
+import LaunchNovaCore
+@testable import LaunchNova
+
+/// 使用独立偏好、临时布局和虚拟扫描结果，不依赖本机安装了哪些应用。
+final class LauncherRegressionTests: XCTestCase {
+    @MainActor
+    private func makeModel(count: Int = 20) throws -> LauncherViewModel {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "LaunchNovaTests." + UUID().uuidString
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: directory)
+            UserDefaults.standard.removePersistentDomain(forName: suite)
+        }
+        let prefs = PreferencesStore(defaults: try XCTUnwrap(UserDefaults(suiteName: suite)))
+        let library = AppLibrary(preferences: prefs, persistence: PersistenceStore(baseDirectory: directory))
+        let apps = (0..<count).map { number in
+            AppRecord(path: directory.appendingPathComponent("Demo\(number).app").path, name: "Demo\(number)")
+        }
+        library.applyScannedApps(apps, markNewAsBadge: false)
+        return LauncherViewModel(library: library, preferences: prefs)
+    }
+
+    @MainActor
+    func testSearchBeyondFirstScreenAndNewQuery() async throws {
+        let model = try makeModel()
+        model.updateGrid(rows: 3, columns: 5)
+        model.searchQuery = "Demo"
+        XCTAssertEqual(model.searchResults.count, 20)
+        for _ in 0..<3 { model.moveSearchSelection(delta: 5) }
+        XCTAssertEqual(model.selectedSearchIndex, 15)
+        model.searchQuery = "Demo19"
+        XCTAssertEqual(model.selectedSearchIndex, 0)
+        model.searchQuery = "   "
+        XCTAssertTrue(model.searchResults.isEmpty)
+    }
+
+    @MainActor
+    func testSearchSelectionAlwaysInBoundsForIncompleteRows() async throws {
+        let model = try makeModel(count: 2)
+        model.searchQuery = "Demo"
+        for columns in 3...10 {
+            for delta in [-columns, columns, -1, 1] {
+                model.moveSearchSelection(delta: delta)
+                XCTAssertTrue(model.searchResults.indices.contains(model.selectedSearchIndex))
+            }
+        }
+        model.searchQuery = "不存在的名字"
+        model.moveSearchSelection(delta: -10)
+        XCTAssertEqual(model.selectedSearchIndex, 0)
+    }
+
+    @MainActor
+    func testRescanClampsPageClearsMissingFolderAndRefreshesSearch() async throws {
+        let model = try makeModel(count: 41)
+        let apps = model.library.allApps
+        let folder = Folder(name: "临时", appIDs: [apps[0].id])
+        var layout = model.library.layout
+        layout.pages[0][0] = .folder(folder)
+        model.applyLayoutChange(layout)
+        model.updateGrid(rows: 3, columns: 3)
+        model.goToPage(4)
+        XCTAssertEqual(model.currentPage, 4)
+        model.openFolder(folder.id, from: nil)
+        model.searchQuery = "Demo"
+        model.library.applyScannedApps([apps[1]], markNewAsBadge: false)
+        model.refreshAfterLibraryChange()
+        XCTAssertEqual(model.currentPage, 0)
+        XCTAssertNil(model.openFolderID)
+        XCTAssertEqual(model.searchResults.map(\.app.id), [apps[1].id])
+    }
+
+    @MainActor
+    func testGridResizeWithUndoRedoPreservesOrderAndCapacity() async throws {
+        let model = try makeModel(count: 31)
+        let items = model.library.layout.pages.flatMap { $0 }
+        model.applyLayoutChange(Layout(pages: [Array(items.reversed())]))
+        model.updateGrid(rows: 3, columns: 3)
+        XCTAssertEqual(model.displayPages.map(\.count), [9, 9, 9, 4])
+        model.undo()
+        XCTAssertEqual(model.displayPages.flatMap { $0 }, items)
+        XCTAssertEqual(model.displayPages.map(\.count), [9, 9, 9, 4])
+        model.redo()
+        XCTAssertEqual(model.displayPages.flatMap { $0 }, Array(items.reversed()))
+        model.updateGrid(rows: 4, columns: 5)
+        XCTAssertEqual(model.displayPages.map(\.count), [20, 11])
+        XCTAssertEqual(model.library.persistence.loadLayout()?.pages, model.library.layout.pages)
+    }
+
+    @MainActor
+    func testGrowingGridKeepsManuallySeparatedPages() async throws {
+        let model = try makeModel()
+        let items = model.displayPages[0]
+        let pages = [Array(items.prefix(3)), Array(items.dropFirst(3))]
+        model.applyLayoutChange(Layout(pages: pages))
+        model.updateGrid(columns: 10)
+        XCTAssertEqual(model.displayPages, pages)
+    }
+
+    @MainActor
+    func testSortedFolderDoesNotRewriteCustomOrder() async throws {
+        let model = try makeModel(count: 3)
+        let ids = model.library.allApps.map(\.id)
+        let folder = Folder(name: "工具", appIDs: Array(ids.reversed()))
+        model.applyLayoutChange(Layout(pages: [[.folder(folder)]]))
+        model.preferences.sortMode = .name
+        XCTAssertEqual(model.displayedFolder(withID: folder.id)?.appIDs, ids)
+        model.preferences.sortInsideFolders = false
+        XCTAssertEqual(model.displayedFolder(withID: folder.id), folder)
+        XCTAssertEqual(model.library.layout.folder(withID: folder.id), folder)
+    }
+
+    @MainActor
+    func testSearchRespectsHiddenAppsAndUndo() async throws {
+        let model = try makeModel(count: 2)
+        model.searchQuery = "Demo"
+        let id = model.library.allApps[0].id
+        model.applyLayoutChange(LayoutEngine.setHidden(model.library.layout, appIDs: [id], hidden: true, capacity: 35))
+        XCTAssertEqual(model.searchResults.count, 1)
+        model.preferences.showHiddenInSearch = true
+        model.recomputeSearchResults()
+        XCTAssertEqual(model.searchResults.count, 2)
+        model.preferences.showHiddenInSearch = false
+        model.undo()
+        XCTAssertEqual(model.searchResults.count, 2)
+    }
+
+    @MainActor
+    func testBackupAppearanceAndLegacyDefaults() async throws {
+        let prefs = try makeModel().preferences
+        XCTAssertEqual(prefs.labelFontSize, 14)
+        prefs.labelFontSize = 17
+        prefs.animationSpeed = 1.6
+        prefs.hideDockWhenActive = true
+        prefs.avoidNotchArea = false
+        let backup = LaunchNovaBackup(layout: Layout(), preferences: prefs.toBackupPreferences())
+        let data = try BackupCodec.encode(backup)
+        prefs.animationSpeed = 1
+        prefs.hideDockWhenActive = false
+        prefs.avoidNotchArea = true
+        prefs.applyBackupPreferences(try XCTUnwrap(BackupCodec.decode(data).preferences))
+        XCTAssertEqual(prefs.labelFontSize, 17)
+        XCTAssertEqual(prefs.animationSpeed, 1.6)
+        XCTAssertTrue(prefs.hideDockWhenActive)
+        XCTAssertFalse(prefs.avoidNotchArea)
+        let legacy = LaunchNovaBackup(layout: Layout(), preferences: BackupPreferences(labelFontSize: 13))
+        let decoded = try BackupCodec.decode(BackupCodec.encode(legacy))
+        prefs.applyBackupPreferences(try XCTUnwrap(decoded.preferences))
+        XCTAssertEqual(prefs.labelFontSize, 13)
+        XCTAssertEqual(prefs.animationSpeed, 1.6)
+        XCTAssertTrue(prefs.hideDockWhenActive)
+        XCTAssertFalse(prefs.avoidNotchArea)
+    }
+
+    @MainActor
+    func testSnapshotScanLeavesSavedLayoutAlone() async throws {
+        let library = try makeModel().library
+        let before = try Data(contentsOf: library.persistence.layoutFileURL)
+        library.applyScannedApps([], markNewAsBadge: false, persist: false)
+        XCTAssertTrue(library.layout.allReferencedAppIDs().isEmpty)
+        XCTAssertEqual(try Data(contentsOf: library.persistence.layoutFileURL), before)
+    }
+
+    @MainActor
+    func testEditModeSuppressesLaunchAndTypingExitsEditing() async throws {
+        let model = try makeModel()
+        var dismissed = false
+        model.onRequestDismissWithoutRestore = { dismissed = true }
+        model.isEditMode = true
+        model.launchApp(model.library.allApps[0])
+        XCTAssertFalse(dismissed)
+        model.searchQuery = "Demo"
+        XCTAssertFalse(model.isEditMode)
+    }
+}
+
+extension LauncherRegressionTests {
+    @MainActor
+    func testAppearancePreviewRespectsVisibilityFoldersAndSelectedPage() async throws {
+        let model = try makeModel(count: 20)
+        model.updateGrid(rows: 3, columns: 3)
+        let ids = model.library.allApps.map(\.id)
+        let folder = Folder(name: "办公", appIDs: [ids[0], ids[1]])
+        let items = [LayoutItem.folder(folder)] + ids.dropFirst(2).map(LayoutItem.app)
+        model.applyLayoutChange(Layout(pages: [items], customizations: [ids[2]: AppCustomization(isHidden: true)]))
+        model.preferences.sortMode = .name
+        model.preferences.sortDirection = .descending
+        XCTAssertEqual(model.appearancePreviewItems.first?.folderValue?.id, folder.id)
+        model.goToPage(1)
+        XCTAssertEqual(model.appearancePreviewItems, model.displayPages[1])
+        model.preferences.displayMode = .window
+        XCTAssertEqual(model.appearancePreviewItems, model.displayPages[0])
+        XCTAssertFalse(model.appearancePreviewItems.contains(.app(ids[2])))
+    }
+
+    @MainActor
+    func testWallpaperContrastChangesWithDimming() async throws {
+        let context = try XCTUnwrap(CGContext(data: nil, width: 24, height: 24, bitsPerComponent: 8,
+                                              bytesPerRow: 24, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0))
+        let bounds = CGRect(x: 0, y: 0, width: 24, height: 24)
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(bounds)
+        let white = RenderedWallpaper(image: try XCTUnwrap(context.makeImage()))
+        XCTAssertTrue(white.needsDarkLabels(dimAmount: 0.25))
+        XCTAssertFalse(white.needsDarkLabels(dimAmount: 0.65))
+        context.setFillColor(gray: 0.1, alpha: 1)
+        context.fill(bounds)
+        let dark = RenderedWallpaper(image: try XCTUnwrap(context.makeImage()))
+        XCTAssertFalse(dark.needsDarkLabels(dimAmount: 0))
+    }
+
+    @MainActor
+    func testFrequentAppsExcludeHiddenAndColdLaunchIsCountedOnlyOnNotification() async throws {
+        let model = try makeModel(count: 3)
+        let library = model.library
+        let apps = library.allApps
+        library.recordAppLaunch(apps[0])
+        XCTAssertEqual(library.usageStore.record(for: apps[0].id)?.launchCount ?? 0, 0)
+        for app in apps { library.usageStore.recordLaunch(appID: app.id) }
+        library.usageStore.recordLaunch(appID: apps[0].id)
+        XCTAssertEqual(library.topFrequentApps().first?.id, apps[0].id)
+        model.applyLayoutChange(LayoutEngine.setHidden(library.layout, appIDs: [apps[0].id], hidden: true, capacity: 35))
+        XCTAssertFalse(library.topFrequentApps().contains { $0.id == apps[0].id })
+        library.usageStore.flush()
+    }
+
+    func testDenseGridDoesNotOverlapNextRowWithLargeLabels() {
+        let metrics = GridMetrics(containerSize: CGSize(width: 1200, height: 740), rows: 10, columns: 10,
+                                  labelFontSize: 18, topInset: 130, bottomInset: 62)
+        XCTAssertLessThanOrEqual(metrics.effectiveIconSize + 23 + 10, metrics.cellHeight)
+        for index in 0..<metrics.pageCapacity {
+            let center = metrics.iconCenter(forIndex: index)
+            XCTAssertEqual(metrics.slot(at: center)?.index, index)
+        }
+    }
+}

@@ -23,6 +23,8 @@ public final class SnapshotStore: @unchecked Sendable {
     private struct SnapshotEnvelope: Codable {
         let reason: String
         let createdAt: Date
+        // 旧快照只记录到秒，新快照补充精确时间以便在同一秒内正确排序。
+        let timestamp: TimeInterval?
         let layout: Layout
     }
 
@@ -42,10 +44,10 @@ public final class SnapshotStore: @unchecked Sendable {
         formatter.dateFormat = "yyyyMMdd-HHmmss-SSS"
         let stamp = formatter.string(from: date)
         let safeReason = sanitizeFilename(reason)
-        let fileName = "\(stamp)-\(safeReason).json"
+        let fileName = "\(stamp)-\(UUID().uuidString)-\(safeReason).json"
         let fileURL = directory.appendingPathComponent(fileName)
 
-        let envelope = SnapshotEnvelope(reason: reason, createdAt: date, layout: layout)
+        let envelope = SnapshotEnvelope(reason: reason, createdAt: date, timestamp: date.timeIntervalSince1970, layout: layout)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
@@ -78,11 +80,13 @@ public final class SnapshotStore: @unchecked Sendable {
                     id: url.lastPathComponent,
                     fileURL: url,
                     reason: env.reason,
-                    createdAt: env.createdAt
+                    createdAt: env.timestamp.map(Date.init(timeIntervalSince1970:)) ?? env.createdAt
                 ))
             }
         }
-        return items.sorted { $0.createdAt > $1.createdAt }
+        return items.sorted {
+            $0.createdAt == $1.createdAt ? $0.id > $1.id : $0.createdAt > $1.createdAt
+        }
     }
 
     /// 加载指定快照内的 Layout

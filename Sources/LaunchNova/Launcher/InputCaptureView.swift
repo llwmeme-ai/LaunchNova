@@ -7,20 +7,17 @@ import SwiftUI
 struct InputCaptureView: NSViewRepresentable {
     let controller: InteractionController
     let passthroughRects: [CGRect]
-    let isEnabled: Bool
 
     func makeNSView(context: Context) -> PointerOverlayNSView {
         let view = PointerOverlayNSView()
         view.controller = controller
         view.passthroughRects = passthroughRects
-        view.isCaptureEnabled = isEnabled
         return view
     }
 
     func updateNSView(_ nsView: PointerOverlayNSView, context: Context) {
         nsView.controller = controller
         nsView.passthroughRects = passthroughRects
-        nsView.isCaptureEnabled = isEnabled
     }
 }
 
@@ -28,7 +25,6 @@ final class PointerOverlayNSView: NSView {
     weak var controller: InteractionController?
     /// 需要透传给下层 SwiftUI 控件（搜索胶囊、常用栏、底部页码胶囊）的矩形列表（左上角原点坐标系）
     var passthroughRects: [CGRect] = []
-    var isCaptureEnabled: Bool = true
     private var trackingArea: NSTrackingArea?
 
     /// 使用翻转坐标系（左上角原点），与 SwiftUI 和 GridMetrics 完全一致
@@ -52,7 +48,6 @@ final class PointerOverlayNSView: NSView {
 
     /// 命中搜索栏/页码等 SwiftUI 控件时返回 nil 透传；其余全屏（网格与一切空白处）全部由本层精准接管
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard isCaptureEnabled else { return nil }
         let local = convert(point, from: superview)
         guard bounds.contains(local) else { return nil }
         for rect in passthroughRects where rect.contains(local) {
@@ -62,7 +57,6 @@ final class PointerOverlayNSView: NSView {
     }
 
     override func mouseMoved(with event: NSEvent) {
-        guard isCaptureEnabled else { return }
         let pt = convert(event.locationInWindow, from: nil)
         MainActor.assumeIsolated {
             controller?.handleMouseMoved(at: pt)
@@ -76,7 +70,6 @@ final class PointerOverlayNSView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard isCaptureEnabled else { return }
         let pt = convert(event.locationInWindow, from: nil)
         MainActor.assumeIsolated {
             controller?.handleMouseDown(at: pt, modifiers: event.modifierFlags)
@@ -84,7 +77,6 @@ final class PointerOverlayNSView: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard isCaptureEnabled else { return }
         let pt = convert(event.locationInWindow, from: nil)
         MainActor.assumeIsolated {
             controller?.handleMouseDragged(at: pt, modifiers: event.modifierFlags)
@@ -92,7 +84,6 @@ final class PointerOverlayNSView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
-        guard isCaptureEnabled else { return }
         let pt = convert(event.locationInWindow, from: nil)
         MainActor.assumeIsolated {
             controller?.handleMouseUp(at: pt, modifiers: event.modifierFlags)
@@ -100,7 +91,6 @@ final class PointerOverlayNSView: NSView {
     }
 
     override func rightMouseDown(with event: NSEvent) {
-        guard isCaptureEnabled else { return }
         let pt = convert(event.locationInWindow, from: nil)
         MainActor.assumeIsolated {
             controller?.handleRightMouseDown(event: event, in: self, at: pt)
@@ -108,10 +98,6 @@ final class PointerOverlayNSView: NSView {
     }
 
     override func scrollWheel(with event: NSEvent) {
-        guard isCaptureEnabled else {
-            super.scrollWheel(with: event)
-            return
-        }
         MainActor.assumeIsolated {
             controller?.handleScrollWheel(event)
         }

@@ -11,7 +11,7 @@ struct ToastView: View {
             .foregroundStyle(DesignSystem.Palette.labelPrimary)
             .padding(.horizontal, 18)
             .padding(.vertical, 10)
-            .novaGlass(in: Capsule(), isSnapshotMode: isSnapshotMode)
+            .novaGlass(in: Capsule(), darkness: 0.52, isSnapshotMode: isSnapshotMode)
             .shadow(color: DesignSystem.Palette.panelShadow, radius: 14, x: 0, y: 6)
             .transition(.move(edge: .bottom).combined(with: .opacity))
     }

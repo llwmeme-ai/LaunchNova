@@ -46,6 +46,13 @@ let package = Package(
             swiftSettings: [
                 .swiftLanguageMode(.v5)
             ]
+        ),
+        .testTarget(
+            name: "LaunchNovaTests",
+            dependencies: ["LaunchNova", "LaunchNovaCore"],
+            swiftSettings: [
+                .swiftLanguageMode(.v5)
+            ]
         )
     ]
 )

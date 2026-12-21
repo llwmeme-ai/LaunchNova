@@ -38,41 +38,47 @@ enum DesignSystem {
         /// 底部页码预留高度
         static let pageIndicatorBottomArea: CGFloat = 62
         /// 一体式极简搜索胶囊尺寸
-        static let searchBarWidth: CGFloat = 324
-        static let searchBarHeight: CGFloat = 40
+        static let searchBarWidth: CGFloat = 476
+        static let searchBarHeight: CGFloat = 46
     }
 
     // MARK: - 字体（纯系统 SF Pro）
     enum Typography {
-        static func appLabel(size: CGFloat = 13) -> Font {
+        static func appLabel(size: CGFloat = 14) -> Font {
             .system(size: size, weight: .medium, design: .default)
         }
-        static let folderTitle: Font = .system(size: 22, weight: .semibold, design: .default)
-        static let searchInput: Font = .system(size: 15, weight: .regular, design: .default)
+        static let folderTitle: Font = .system(size: 23, weight: .semibold, design: .default)
+        static let searchInput: Font = .system(size: 15, weight: .medium, design: .default)
         static let toast: Font = .system(size: 13, weight: .medium, design: .default)
-        static let sectionCaption: Font = .system(size: 11, weight: .medium, design: .default)
+        static let sectionCaption: Font = .system(size: 12, weight: .medium, design: .default)
     }
 
     // MARK: - 颜色（中性克制，不引入霓虹与花哨渐变）
     enum Palette {
-        static let labelPrimary = Color.white.opacity(0.95)
-        static let labelSecondary = Color.white.opacity(0.68)
-        static let labelShadow = Color.black.opacity(0.35)
+        static let labelPrimary = Color.white
+        static let labelSecondary = Color.white.opacity(0.86)
+        static let labelShadow = Color.black.opacity(0.68)
         static let iconShadow = Color.black.opacity(0.25)
         static let panelShadow = Color.black.opacity(0.30)
+
+        static let slate = Color(red: 0.08, green: 0.11, blue: 0.17)
+        static let windowGradient = LinearGradient(
+            colors: [Color(red: 0.22, green: 0.25, blue: 0.39), slate, Color(red: 0.10, green: 0.21, blue: 0.26)],
+            startPoint: .topLeading, endPoint: .bottomTrailing
+        )
 
         /// 低饱和蓝点（新安装应用标记）
         static let newBadgeDot = Color(red: 0.36, green: 0.64, blue: 0.98)
         /// 运行中状态微弱指示圆点
-        static let runningDot = Color.white.opacity(0.60)
+        static let runningDot = Color.white.opacity(0.85)
         /// 页码指示圆点
         static let pageDotActive = Color.white.opacity(0.90)
         static let pageDotInactive = Color.white.opacity(0.35)
 
         /// 柔和的键盘焦点与多选高亮背板
         static let focusPlateFill = Color.white.opacity(0.14)
-        static let focusPlateBorder = Color.white.opacity(0.26)
-        static let folderDropRing = Color.white.opacity(0.45)
+        static let focusPlateBorder = Color.white.opacity(0.6)
+        static let folderDropRing = Color.white.opacity(0.95)
 
         /// 搜索框与小控件玻璃回退微衬（用于无窗口合成器的离屏快照，保持克制通透）
         static let subtleHairline = Color.white.opacity(0.18)
@@ -94,7 +100,7 @@ enum DesignSystem {
 
     // MARK: - 阴影参数
     enum Shadow {
-        static let labelRadius: CGFloat = 2
+        static let labelRadius: CGFloat = 1
         static let labelY: CGFloat = 1
         static let iconRadius: CGFloat = 8
         static let iconY: CGFloat = 4
@@ -121,6 +127,7 @@ enum DesignSystem {
 ///   在亮色/浅色壁纸前始终保持深邃通透的光学玻璃质感，不会发白发灰
 /// - 离屏快照模式：同款通透暗底与柔光边缘，与真机视觉一致
 struct NovaGlassSurface<S: InsettableShape>: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     let shape: S
     let tint: Color?
     let darkness: Double
@@ -146,8 +153,8 @@ struct NovaGlassSurface<S: InsettableShape>: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        let baseTint = tint?.opacity(0.28) ?? Color.black.opacity(darkness)
-        if isSnapshotMode {
+        let baseTint = reduceTransparency ? DesignSystem.Palette.slate : (tint?.opacity(0.28) ?? Color.black.opacity(darkness))
+        if isSnapshotMode || reduceTransparency {
             content
                 .background(
                     shape
@@ -168,7 +175,30 @@ struct NovaGlassSurface<S: InsettableShape>: ViewModifier {
     }
 }
 
+extension EnvironmentValues {
+    @Entry var darkTileLabels = false
+}
+
+private struct TileLabelStyle: ViewModifier {
+    @Environment(\.darkTileLabels) private var dark
+    let size: CGFloat
+
+    func body(content: Content) -> some View {
+        content.font(DesignSystem.Typography.appLabel(size: size))
+            .foregroundStyle(dark ? DesignSystem.Palette.slate : DesignSystem.Palette.labelPrimary)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .shadow(color: dark ? .clear : DesignSystem.Palette.labelShadow, radius: DesignSystem.Shadow.labelRadius, y: DesignSystem.Shadow.labelY)
+            .shadow(color: dark ? .clear : .black.opacity(0.48), radius: 3)
+    }
+}
+
 extension View {
+    /// 短阴影保持笔画边缘清晰，外层阴影分隔浅色壁纸与文字。
+    func novaTileLabel(size: CGFloat) -> some View {
+        modifier(TileLabelStyle(size: size))
+    }
+
     func novaGlass<S: InsettableShape>(
         in shape: S,
         tint: Color? = nil,

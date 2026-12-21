@@ -9,10 +9,17 @@
 "common.delete" = "删除";
 "common.undo" = "撤销";
 "common.redo" = "重做";
+"common.scroll_down" = "向下滚动";
 
 /* 菜单栏 */
 "menu.open" = "打开 LaunchNova";
+"menu.more" = "更多";
+"menu.sort" = "排序 · %@";
 "menu.reorganize" = "整理布局…";
+"dialog.reorganize" = "整理布局";
+"dialog.rename_app" = "重命名应用";
+"dialog.rename_folder" = "重命名文件夹";
+"dialog.rename_app_hint" = "仅修改在 LaunchNova 中的显示名称。留空可恢复默认名称。";
 "menu.import_export" = "导入 / 导出布局…";
 "menu.settings" = "设置…";
 "menu.quit" = "退出 LaunchNova";
@@ -69,5 +76,8 @@
 "context.ungroup" = "解散文件夹";
 "context.merge_new_folder" = "合并到新文件夹";
 "context.move_to_page" = "移动到页面";
+"context.move_to_folder" = "移入文件夹";
+"context.moved_to_folder" = "已移入“%@”";
+"context.folder_position" = "%@（第 %d 页 · 第 %d 项）";
 "context.edit_mode" = "编辑模式";
 "context.hidden_apps" = "隐藏的应用…";

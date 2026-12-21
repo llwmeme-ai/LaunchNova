@@ -11,7 +11,9 @@ struct DragOverlayView: View {
         let count = session.itemIDs.count
         ZStack(alignment: .topTrailing) {
             previewContent
-                .scaleEffect(1.08)
+                .scaleEffect(session.dropFolderTargetID == nil ? 1.08 : 0.72)
+                .opacity(session.dropFolderTargetID == nil ? 1 : 0.8)
+                .animation(DesignSystem.Motion.quick, value: session.dropFolderTargetID)
                 .shadow(color: DesignSystem.Palette.panelShadow, radius: 18, x: 0, y: 10)
 
             if count > 1 {
@@ -73,7 +75,8 @@ struct DragOverlayView: View {
     }
 
     private func findItem(id: String) -> LayoutItem? {
-        for page in viewModel.library.layout.pages {
+        let layout = viewModel.dragPreviewLayout ?? viewModel.library.layout
+        for page in layout.pages {
             if let hit = page.first(where: { $0.id == id }) {
                 return hit
             }

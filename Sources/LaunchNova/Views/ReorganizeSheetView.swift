@@ -24,7 +24,7 @@ final class ReorganizeWindowController: NSObject, NSWindowDelegate {
         }
         let hosting = NSHostingController(rootView: root)
         let win = NSWindow(contentViewController: hosting)
-        win.title = "整理布局"
+        win.title = L("dialog.reorganize")
         win.styleMask = [.titled, .closable]
         win.setContentSize(NSSize(width: 560, height: 500))
         win.center()
@@ -49,6 +49,7 @@ struct ReorganizeSheetView: View {
     }
 
     let viewModel: LauncherViewModel
+    var showsTitle = false
     let onClose: () -> Void
 
     @State private var selectedMode: Mode = .smartCategory
@@ -57,6 +58,8 @@ struct ReorganizeSheetView: View {
     @State private var ruleDirection: SortDirection = .ascending
     @State private var ruleFolderPlacement: FolderPlacement = .beforeApps
     @State private var ruleSortInsideFolders: Bool = true
+
+    @State private var snapshotError: String?
 
     private var smartPreviews: [SmartFolderPreview] {
         CategoryMapper.previewSmartFolders(
@@ -68,6 +71,9 @@ struct ReorganizeSheetView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
+            if showsTitle {
+                Text(L("dialog.reorganize")).font(.headline)
+            }
             Picker("整理方式", selection: $selectedMode) {
                 ForEach(Mode.allCases, id: \.self) { mode in
                     Text(mode.rawValue).tag(mode)
@@ -87,11 +93,14 @@ struct ReorganizeSheetView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
+            if let snapshotError {
+                Text(snapshotError).foregroundStyle(.red)
+            }
             Divider()
 
             HStack {
                 Label("应用前将自动保存一份布局快照，并支持 ⌘Z 随时撤销", systemImage: "clock.arrow.circlepath")
-                    .font(.caption)
+                    .font(DesignSystem.Typography.sectionCaption)
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button(L("common.cancel")) {
@@ -100,8 +109,12 @@ struct ReorganizeSheetView: View {
                 .keyboardShortcut(.cancelAction)
 
                 Button("应用整理") {
-                    applyReorganize()
-                    onClose()
+                    do {
+                        try applyReorganize()
+                        onClose()
+                    } catch {
+                        snapshotError = "无法创建快照，未整理布局。\(error.localizedDescription)"
+                    }
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
@@ -129,7 +142,7 @@ struct ReorganizeSheetView: View {
                                 .lineLimit(1)
                             Spacer()
                             Text("\(folder.appIDs.count)")
-                                .font(.caption.monospacedDigit())
+                                .font(DesignSystem.Typography.sectionCaption.monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
                         .padding(.horizontal, 12)
@@ -182,7 +195,7 @@ struct ReorganizeSheetView: View {
         .formStyle(.grouped)
     }
 
-    private func applyReorganize() {
+    private func applyReorganize() throws {
         let cap = viewModel.preferences.pageCapacity
         let newLayout: LaunchNovaCore.Layout
         let reason: String
@@ -212,7 +225,7 @@ struct ReorganizeSheetView: View {
             )
         }
 
-        viewModel.library.createAutoSnapshot(reason: reason)
+        try viewModel.library.createAutoSnapshot(reason: reason)
         viewModel.preferences.sortMode = .custom
         viewModel.applyLayoutChange(newLayout)
         viewModel.goToPage(0)

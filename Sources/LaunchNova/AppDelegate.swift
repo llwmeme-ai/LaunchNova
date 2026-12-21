@@ -202,8 +202,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func openReorganize() {
-        launcherController?.hide()
-        reorganizeController?.show()
+        if launcherController?.isVisibleOnScreen == true {
+            viewModel.dialog = .reorganize
+        } else {
+            reorganizeController?.show()
+        }
     }
 
     @objc func openSettings() {

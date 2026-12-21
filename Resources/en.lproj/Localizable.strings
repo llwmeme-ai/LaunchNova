@@ -9,10 +9,17 @@
 "common.delete" = "Delete";
 "common.undo" = "Undo";
 "common.redo" = "Redo";
+"common.scroll_down" = "Scroll down";
 
 /* Menu Bar */
 "menu.open" = "Open LaunchNova";
+"menu.more" = "More";
+"menu.sort" = "Sort · %@";
 "menu.reorganize" = "Reorganize Layout…";
+"dialog.reorganize" = "Reorganize Layout";
+"dialog.rename_app" = "Rename App";
+"dialog.rename_folder" = "Rename Folder";
+"dialog.rename_app_hint" = "Changes the name in LaunchNova only. Leave it blank to restore the default name.";
 "menu.import_export" = "Import / Export Layout…";
 "menu.settings" = "Settings…";
 "menu.quit" = "Quit LaunchNova";
@@ -69,5 +76,8 @@
 "context.ungroup" = "Ungroup Folder";
 "context.merge_new_folder" = "Move to New Folder";
 "context.move_to_page" = "Move to Page";
+"context.move_to_folder" = "Move to Folder";
+"context.moved_to_folder" = "Moved to “%@”";
+"context.folder_position" = "%@ (Page %d · Item %d)";
 "context.edit_mode" = "Edit Mode";
 "context.hidden_apps" = "Hidden Apps…";

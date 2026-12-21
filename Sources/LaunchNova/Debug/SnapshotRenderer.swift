@@ -59,7 +59,7 @@ enum SnapshotRenderer {
         vm.isSnapshotMode = true
         vm.isPresented = true
         vm.presentationProgress = 1.0
-        vm.activeScreen = NSScreen.main
+        vm.prepareForPresentation(on: NSScreen.main)
         vm.goToPage(options.page)
         if !options.searchQuery.isEmpty {
             vm.searchQuery = options.searchQuery

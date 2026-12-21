@@ -29,6 +29,20 @@ final class LauncherViewModel {
     var isInteractiveGestureActive: Bool = false
     /// 当前目标屏幕（用于壁纸读取与多屏切换）
     var activeScreen: NSScreen? = NSScreen.main
+    private(set) var wallpaper: RenderedWallpaper?
+
+    func refreshWallpaper() {
+        let style = preferences.backgroundStyle
+        guard preferences.displayMode != .window, style == .blurredWallpaper || style == .customImage else {
+            wallpaper = nil
+            return
+        }
+        wallpaper = WallpaperBlurCache.shared.blurredWallpaper(
+            for: activeScreen,
+            customPath: style == .customImage ? preferences.customBackgroundPath : nil,
+            blurRadius: preferences.blurRadius
+        )
+    }
     /// 当前屏幕的刘海与程序坞安全避让边距
     var screenInsets: ScreenLayoutInsets = ScreenLayoutInsets()
 
@@ -36,6 +50,7 @@ final class LauncherViewModel {
     var searchQuery: String = "" {
         didSet {
             if searchQuery != oldValue {
+                if isSearching { isEditMode = false }
                 recomputeSearchResults()
             }
         }
@@ -52,12 +67,23 @@ final class LauncherViewModel {
     var pressedItemID: String? = nil
     var selectedItemIDs: Set<String> = []
     var isEditMode: Bool = false
-    var openFolderID: UUID? = nil
+    /// 同一启动台窗口内只展示一个对话框，避免被高层级的全屏面板挡住。
+    enum Dialog: Equatable {
+        case rename(LayoutItem, String)
+        case reorganize
+    }
+    var dialog: Dialog?
+    private(set) var openFolderID: UUID? = nil
+    private var folderTitleDraft: String?
     /// 被点击文件夹图标的精确屏幕中心（用于锚点发散展开与原路缩回）
     var openFolderOrigin: CGPoint? = nil
     /// 文件夹面板展开状态（true = 已展开在中央，false = 正在缩回原位）
-    var isFolderExpanded: Bool = false
+    private(set) var isFolderExpanded: Bool = false
     var dragSession: DragSessionState? = nil
+    /// 拖动期间只更新展示布局，避免未松手的变更进入持久化、搜索索引和撤销栈。
+    var dragPreviewLayout: Layout? {
+        didSet { cachedDisplayPagesKey = nil }
+    }
     var marqueeSelection: MarqueeSelectionState? = nil
     private var folderCloseTask: Task<Void, Never>?
 
@@ -112,6 +138,7 @@ final class LauncherViewModel {
 
     /// 当前模式下用于展示的分页数组（带 O(1) 缓存校验）
     var displayPages: [[LayoutItem]] {
+        let preview = dragPreviewLayout
         let mode = preferences.sortMode
         let relevantUsageRev = (mode == .lastUsed || mode == .useCount) ? library.usageRevision : 0
         let key = DisplayPagesCacheKey(
@@ -127,7 +154,7 @@ final class LauncherViewModel {
             return cachedDisplayPagesValue
         }
         let computed = SortEngine.sortedPages(
-            from: library.layout,
+            from: preview ?? library.layout,
             apps: library.appsByID,
             usage: library.usageSnapshot,
             mode: mode,
@@ -145,6 +172,15 @@ final class LauncherViewModel {
         max(1, displayPages.count)
     }
 
+    /// 设置预览与启动台共用可见布局，避免显示被隐藏的应用。
+    var appearancePreviewItems: [LayoutItem] {
+        let pages = displayPages
+        if preferences.displayMode == .fullScreenPaged {
+            return pages.indices.contains(currentPage) ? pages[currentPage] : (pages.first ?? [])
+        }
+        return Array(pages.joined().prefix(preferences.pageCapacity))
+    }
+
     /// 常用应用行数据
     var frequentApps: [AppRecord] {
         guard preferences.showFrequentRow, !isSearching else { return [] }
@@ -155,6 +191,46 @@ final class LauncherViewModel {
     var canRedo: Bool { !redoStack.isEmpty }
 
     // MARK: - 导航与搜索
+
+    func displayedFolder(withID id: UUID) -> Folder? {
+        for page in displayPages {
+            for case .folder(let folder) in page where folder.id == id {
+                return folder
+            }
+        }
+        return nil
+    }
+
+    func updateGrid(rows: Int? = nil, columns: Int? = nil) {
+        let oldCapacity = preferences.pageCapacity
+        if let rows { preferences.rows = rows }
+        if let columns { preferences.columns = columns }
+        guard oldCapacity != preferences.pageCapacity else { return }
+        let layout = library.layout
+        var resized = layout
+        // 扩容时只接续原本排满的页，保留用户有意留空的分页边界。
+        if preferences.pageCapacity > oldCapacity {
+            var pages = [[LayoutItem]]()
+            var continues = false
+            for (index, page) in layout.pages.enumerated() {
+                if continues { pages[pages.count - 1] += page }
+                else { pages.append(page) }
+                continues = layout.visibleItems(onPage: index).count == oldCapacity
+            }
+            resized.pages = pages
+        }
+        resized = LayoutEngine.normalize(resized, capacity: preferences.pageCapacity)
+        if resized.pages != layout.pages { library.commitLayout(resized) }
+        clampCurrentPage()
+    }
+
+    func refreshAfterLibraryChange() {
+        if let id = openFolderID, displayedFolder(withID: id) == nil {
+            dismissOpenFolderImmediately()
+        }
+        clampCurrentPage()
+        if isSearching { recomputeSearchResults() }
+    }
 
     func clampCurrentPage() {
         let maxPage = max(0, pageCount - 1)
@@ -197,8 +273,9 @@ final class LauncherViewModel {
 
     func moveSearchSelection(delta: Int) {
         guard !searchResults.isEmpty else { return }
-        let next = (selectedSearchIndex + delta + searchResults.count) % searchResults.count
-        selectedSearchIndex = next
+        let count = searchResults.count
+        let next = (selectedSearchIndex + delta % count) % count
+        selectedSearchIndex = next < 0 ? next + count : next
     }
 
     func launchSelectedSearchResult() {
@@ -207,6 +284,7 @@ final class LauncherViewModel {
     }
 
     func launchApp(_ app: AppRecord) {
+        guard !isEditMode else { return }
         library.recordAppLaunch(app)
         AppActions.launch(app)
         // 启动目标应用时直接关闭启动台，不再把焦点抢回之前的旧应用
@@ -217,26 +295,90 @@ final class LauncherViewModel {
         searchFocusToken += 1
     }
 
+    func confirmRename(_ name: String) {
+        guard case let .rename(item, _) = dialog else { return }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let layout = library.layout
+        switch item {
+        case .folder(let folder):
+            guard !trimmed.isEmpty else { return }
+            dialog = nil
+            guard let current = layout.folder(withID: folder.id), current.name != trimmed else { return }
+            applyLayoutChange(LayoutEngine.renameFolder(layout, folderID: folder.id, name: trimmed))
+        case .app(let id):
+            dialog = nil
+            guard let app = library.appsByID[id] else { return }
+            let custom = trimmed.isEmpty || trimmed == app.name ? nil : trimmed
+            guard layout.customizations[id]?.customName != custom else { return }
+            applyLayoutChange(LayoutEngine.setCustomName(layout, appID: id, customName: custom))
+        }
+    }
+
+    /// 搜索结果可能已经在其他文件夹中。转移时只提交最终布局，撤销一次即可还原。
+    func moveApp(_ appID: String, toFolder folderID: UUID) {
+        let original = library.layout
+        guard let target = original.folder(withID: folderID), !target.appIDs.contains(appID),
+              !original.isAppHidden(appID), !original.visibleAppIDs(in: target).isEmpty else { return }
+        let capacity = preferences.pageCapacity
+        var layout = original
+        if let source = original.pages.joined().compactMap(\.folderValue).first(where: { $0.appIDs.contains(appID) }) {
+            layout = LayoutEngine.removeFromFolder(original, appID: appID, folderID: source.id,
+                                                   toPage: original.pages.count, index: 0, capacity: capacity)
+        }
+        let result = LayoutEngine.addToFolder(layout, ids: [LayoutItem.app(appID).id],
+                                             folderID: folderID, capacity: capacity)
+        guard result.folder(withID: folderID)?.appIDs.contains(appID) == true else { return }
+        selectedItemIDs.removeAll()
+        applyLayoutChange(result)
+        showToast(L("context.moved_to_folder", target.name))
+    }
+
     /// 从指定图标坐标发散展开文件夹
     func openFolder(_ folderID: UUID, from origin: CGPoint?) {
         folderCloseTask?.cancel()
         folderCloseTask = nil
+        folderTitleDraft = nil
         openFolderOrigin = origin
         openFolderID = folderID
         isFolderExpanded = false
     }
 
+    func expandFolderIfCurrent(_ folderID: UUID) {
+        guard openFolderID == folderID, folderCloseTask == nil else { return }
+        isFolderExpanded = true
+    }
+
+    func title(for folder: Folder) -> String {
+        guard openFolderID == folder.id else { return folder.name }
+        return folderTitleDraft ?? folder.name
+    }
+
+    func editFolderTitle(_ title: String, for folderID: UUID) {
+        guard openFolderID == folderID, folderCloseTask == nil else { return }
+        folderTitleDraft = title
+    }
+
+    /// 只提交当前文件夹主动编辑过的标题，视图卸载时不回写旧值。
+    func commitFolderTitle(for folderID: UUID) {
+        guard openFolderID == folderID, let draft = folderTitleDraft else { return }
+        folderTitleDraft = nil
+        let title = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, let folder = library.layout.folder(withID: folderID),
+              folder.name != title else { return }
+        applyLayoutChange(LayoutEngine.renameFolder(library.layout, folderID: folderID, name: title))
+    }
+
     /// 将展开的文件夹优雅聚拢缩回原位后再卸载视图
     func closeOpenFolder() {
-        guard openFolderID != nil else { return }
+        guard let folderID = openFolderID else { return }
+        commitFolderTitle(for: folderID)
         folderCloseTask?.cancel()
         isFolderExpanded = false
         let duration = 0.22 / max(0.5, preferences.animationSpeed)
         folderCloseTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(duration))
-            guard let self, !Task.isCancelled, !self.isFolderExpanded else { return }
-            self.openFolderID = nil
-            self.openFolderOrigin = nil
+            guard let self, !Task.isCancelled, self.openFolderID == folderID else { return }
+            self.dismissOpenFolderImmediately()
         }
     }
 
@@ -244,6 +386,7 @@ final class LauncherViewModel {
     func dismissOpenFolderImmediately() {
         folderCloseTask?.cancel()
         folderCloseTask = nil
+        folderTitleDraft = nil
         isFolderExpanded = false
         openFolderID = nil
         openFolderOrigin = nil
@@ -252,6 +395,7 @@ final class LauncherViewModel {
     /// 打开启动台前的状态准备（检查是否超过闲置回首页时间）
     func prepareForPresentation(on screen: NSScreen?) {
         activeScreen = screen ?? NSScreen.main
+        refreshWallpaper()
         clampCurrentPage()
 
         if let lastHidden = lastHiddenAt, preferences.idleReturnDelay != .off {
@@ -284,41 +428,35 @@ final class LauncherViewModel {
             }
             redoStack.removeAll()
         }
-        library.commitLayout(newLayout)
-        clampCurrentPage()
-        recomputeSearchResults()
-    }
-
-    /// 拖拽预览结束后统一落盘并记录单次撤销快照
-    func commitPrecomputedLayout(original: Layout, final: Layout) {
-        if original.pages != final.pages || original.customizations != final.customizations {
-            undoStack.append(original)
-            if undoStack.count > maxUndoDepth {
-                undoStack.removeFirst(undoStack.count - maxUndoDepth)
-            }
-            redoStack.removeAll()
-        }
-        library.commitLayout(final, saveToDisk: true)
-        clampCurrentPage()
-        recomputeSearchResults()
+        commitLayout(newLayout)
     }
 
     func undo() {
         guard let previous = undoStack.popLast() else { return }
         redoStack.append(library.layout)
-        library.commitLayout(previous)
-        clampCurrentPage()
-        recomputeSearchResults()
+        commitLayout(previous)
         showToast(L("common.undo"))
     }
 
     func redo() {
         guard let next = redoStack.popLast() else { return }
         undoStack.append(library.layout)
-        library.commitLayout(next)
+        commitLayout(next)
+        showToast(L("common.redo"))
+    }
+
+    private func commitLayout(_ layout: Layout) {
+        // 历史布局可能来自容量更大的网格。
+        let capacity = preferences.pageCapacity
+        let overflow = layout.pages.indices.contains { layout.visibleItems(onPage: $0).count > capacity }
+        library.commitLayout(overflow ? LayoutEngine.normalize(layout, capacity: capacity) : layout)
+        // 移出最后一项或重做可能移除仍展开的文件夹，必须同时释放主网格的输入。
+        if let id = openFolderID,
+           layout.folder(withID: id).map({ layout.visibleAppIDs(in: $0).isEmpty }) ?? true {
+            dismissOpenFolderImmediately()
+        }
         clampCurrentPage()
         recomputeSearchResults()
-        showToast(L("common.redo"))
     }
 
     // MARK: - Toast 轻提示

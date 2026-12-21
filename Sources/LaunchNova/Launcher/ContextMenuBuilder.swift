@@ -72,8 +72,9 @@ enum ContextMenuBuilder {
 
         menu.addItem(.separator())
 
+        addFolderDestinations(to: menu, appID: appID, viewModel: viewModel)
         addItem(to: menu, title: L("context.rename")) {
-            promptRenameApp(app: app, viewModel: viewModel, windowController: windowController)
+            viewModel.dialog = .rename(.app(app.id), viewModel.library.layout.displayName(for: app))
         }
         addItem(to: menu, title: L("context.change_icon")) {
             promptChangeIcon(app: app, viewModel: viewModel, windowController: windowController)
@@ -86,11 +87,12 @@ enum ContextMenuBuilder {
             }
         }
 
-        addItem(to: menu, title: L("context.hide")) {
+        let hidden = viewModel.library.layout.isAppHidden(appID)
+        addItem(to: menu, title: L(hidden ? "context.unhide" : "context.hide")) {
             let updated = LayoutEngine.setHidden(
                 viewModel.library.layout,
                 appIDs: [app.id],
-                hidden: true,
+                hidden: !hidden,
                 capacity: viewModel.preferences.pageCapacity
             )
             viewModel.applyLayoutChange(updated)
@@ -116,6 +118,41 @@ enum ContextMenuBuilder {
         return menu
     }
 
+    /// 菜单跟随可见排序。用稳定 ID 定位目标，同名文件夹额外显示页码和位置。
+    private static func addFolderDestinations(to menu: NSMenu, appID: String, viewModel: LauncherViewModel) {
+        guard !viewModel.library.layout.isAppHidden(appID) else { return }
+        let destinations = NSMenu()
+        let pages = viewModel.displayPages
+        let groups = Dictionary(grouping: pages.joined().compactMap(\.folderValue), by: \.name)
+        for (page, items) in pages.enumerated() {
+            for (index, item) in items.enumerated() {
+                guard let folder = item.folderValue, !folder.appIDs.contains(appID) else { continue }
+                let title = groups[folder.name]?.count == 1 ? folder.name :
+                    L("context.folder_position", folder.name, page + 1, index + 1)
+                let option = addItem(to: destinations, title: title) {
+                    viewModel.moveApp(appID, toFolder: folder.id)
+                }
+                option.image = tintSwatch(folder.colorHex)
+            }
+        }
+        guard !destinations.items.isEmpty else { return }
+        let parent = NSMenuItem(title: L("context.move_to_folder"), action: nil, keyEquivalent: "")
+        parent.submenu = destinations
+        menu.addItem(parent)
+    }
+
+    private static func tintSwatch(_ hex: String?) -> NSImage? {
+        guard let color = Color(hex: hex) else {
+            return NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
+        }
+        let fill = NSColor(color)
+        return NSImage(size: NSSize(width: 16, height: 16), flipped: false) { bounds in
+            fill.setFill()
+            NSBezierPath(ovalIn: bounds.insetBy(dx: 1, dy: 1)).fill()
+            return true
+        }
+    }
+
     // MARK: - 文件夹菜单
 
     static func buildFolderMenu(
@@ -126,7 +163,7 @@ enum ContextMenuBuilder {
         let menu = NSMenu()
 
         addItem(to: menu, title: L("context.rename")) {
-            promptRenameFolder(folder: folder, viewModel: viewModel, windowController: windowController)
+            viewModel.dialog = .rename(.folder(folder), folder.name)
         }
 
         // 文件夹色调子菜单
@@ -136,6 +173,7 @@ enum ContextMenuBuilder {
                 let updated = LayoutEngine.setFolderColor(viewModel.library.layout, folderID: folder.id, colorHex: preset.hex)
                 viewModel.applyLayoutChange(updated)
             }
+            item.image = tintSwatch(preset.hex)
             if folder.colorHex == preset.hex {
                 item.state = .on
             }
@@ -296,56 +334,6 @@ enum ContextMenuBuilder {
         item.representedObject = proxy // 绑定生命周期与菜单项同步
         menu.addItem(item)
         return item
-    }
-
-    private static func promptRenameApp(
-        app: AppRecord,
-        viewModel: LauncherViewModel,
-        windowController: LauncherWindowController?
-    ) {
-        windowController?.beginModalPresentation()
-        defer { windowController?.endModalPresentation() }
-
-        let alert = NSAlert()
-        alert.messageText = "重命名应用"
-        alert.informativeText = "仅修改在 LaunchNova 中的显示名称，不会改动系统中的原始应用。留空可恢复默认名称。"
-        alert.addButton(withTitle: L("common.confirm"))
-        alert.addButton(withTitle: L("common.cancel"))
-
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
-        field.stringValue = viewModel.library.layout.displayName(for: app)
-        field.placeholderString = app.name
-        alert.accessoryView = field
-
-        if alert.runModal() == .alertFirstButtonReturn {
-            let raw = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            let custom = (raw.isEmpty || raw == app.name) ? nil : raw
-            let updated = LayoutEngine.setCustomName(viewModel.library.layout, appID: app.id, customName: custom)
-            viewModel.applyLayoutChange(updated)
-        }
-    }
-
-    private static func promptRenameFolder(
-        folder: Folder,
-        viewModel: LauncherViewModel,
-        windowController: LauncherWindowController?
-    ) {
-        windowController?.beginModalPresentation()
-        defer { windowController?.endModalPresentation() }
-
-        let alert = NSAlert()
-        alert.messageText = "重命名文件夹"
-        alert.addButton(withTitle: L("common.confirm"))
-        alert.addButton(withTitle: L("common.cancel"))
-
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
-        field.stringValue = folder.name
-        alert.accessoryView = field
-
-        if alert.runModal() == .alertFirstButtonReturn {
-            let updated = LayoutEngine.renameFolder(viewModel.library.layout, folderID: folder.id, name: field.stringValue)
-            viewModel.applyLayoutChange(updated)
-        }
     }
 
     private static func promptChangeIcon(

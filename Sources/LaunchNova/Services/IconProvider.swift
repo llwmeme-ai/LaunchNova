@@ -37,7 +37,7 @@ final class IconProvider: @unchecked Sendable {
         }
 
         // 1. 优先自定义图标
-        if let customFile = customIconFile {
+        if let customFile = customIconFile, PersistenceStore.isValidIconName(customFile) {
             let url = customIconsDirectory.appendingPathComponent(customFile)
             if let img = NSImage(contentsOf: url) {
                 let rendered = renderSquareImage(from: img, pixelSize: stdSize)

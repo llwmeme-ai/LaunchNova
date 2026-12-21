@@ -131,7 +131,7 @@ struct OnboardingView: View {
                     .font(.system(size: 24))
                     .foregroundStyle(selected ? Color.accentColor : .secondary)
                 Text(title).font(.headline)
-                Text(desc).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                Text(desc).font(DesignSystem.Typography.sectionCaption).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
             .padding(14)
             .frame(maxWidth: .infinity, minHeight: 130)
@@ -170,7 +170,7 @@ struct OnboardingView: View {
                     .buttonStyle(.borderedProminent)
                 } else {
                     Text("未检测到系统旧启动台数据，将直接为您生成清爽的默认布局。")
-                        .font(.caption)
+                        .font(DesignSystem.Typography.sectionCaption)
                         .foregroundStyle(.secondary)
                 }
             }
@@ -178,7 +178,7 @@ struct OnboardingView: View {
             if let importStatus {
                 Label(importStatus, systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green)
-                    .font(.caption)
+                    .font(DesignSystem.Typography.sectionCaption)
             }
         }
     }
