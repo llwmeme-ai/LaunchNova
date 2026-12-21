@@ -1,0 +1,126 @@
+import SwiftUI
+import LaunchNovaCore
+
+/// 单页应用网格：基于 GridMetrics 显式 .position() 定位（不使用 LazyVGrid）
+/// 指针交互由上层 AppKit InputCaptureView 接管；编辑模式角标按钮直接响应点击
+struct PageView: View {
+    let items: [LayoutItem]
+    let metrics: GridMetrics
+    let viewModel: LauncherViewModel
+    let isSnapshotMode: Bool
+
+    var body: some View {
+        let draggedSet = Set(viewModel.dragSession?.itemIDs ?? [])
+        let dropTargetID = viewModel.dragSession?.dropFolderTargetID
+
+        ZStack(alignment: .topLeading) {
+            Color.clear
+
+            ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
+                let center = metrics.center(forIndex: idx)
+                let isBeingDragged = draggedSet.contains(item.id)
+                let isDropTarget = (dropTargetID == item.id)
+
+                let isAppItem = (item.appIDValue != nil)
+                tileView(for: item, isDropTarget: isDropTarget)
+                    .opacity(isBeingDragged ? 0.22 : 1.0)
+                    .editJiggle(active: isAppItem && viewModel.isEditMode && !isSnapshotMode && !isBeingDragged, seed: item.id)
+                    .overlay(alignment: .topLeading) {
+                        if viewModel.isEditMode && !isSnapshotMode && !isBeingDragged {
+                            editCornerBadge(for: item)
+                                .offset(x: 4, y: 2)
+                        }
+                    }
+                    .position(x: center.x, y: center.y)
+                    .animation(
+                        isSnapshotMode ? nil : DesignSystem.Motion.scaled(DesignSystem.Motion.standard, speed: viewModel.preferences.animationSpeed),
+                        value: idx
+                    )
+            }
+        }
+        .frame(width: metrics.containerSize.width, height: metrics.containerSize.height)
+    }
+
+    @ViewBuilder
+    private func tileView(for item: LayoutItem, isDropTarget: Bool) -> some View {
+        let layout = viewModel.library.layout
+        let iconSize = metrics.effectiveIconSize
+        let labelMaxW = max(iconSize + 44, metrics.cellWidth * 0.90)
+        let labelFontSize = CGFloat(viewModel.preferences.labelFontSize)
+        let showLabels = viewModel.preferences.showLabels
+
+        switch item {
+        case .app(let appID):
+            if let app = viewModel.library.appsByID[appID] {
+                AppTileView(
+                    app: app,
+                    displayName: layout.displayName(for: app),
+                    customIconFile: layout.customizations[appID]?.customIconFile,
+                    iconSize: iconSize,
+                    maxLabelWidth: labelMaxW,
+                    labelFontSize: labelFontSize,
+                    showLabel: showLabels,
+                    isRunning: viewModel.library.isRunning(app),
+                    isNew: layout.isAppNew(appID),
+                    isHovered: viewModel.hoveredItemID == item.id,
+                    isPressed: viewModel.pressedItemID == item.id,
+                    isSelected: viewModel.selectedItemIDs.contains(item.id),
+                    isFocused: isDropTarget,
+                    isSnapshotMode: isSnapshotMode,
+                    iconProvider: viewModel.library.iconProvider
+                )
+                .scaleEffect(isDropTarget ? 1.08 : 1.0)
+            }
+
+        case .folder(let folder):
+            FolderTileView(
+                folder: folder,
+                appsByID: viewModel.library.appsByID,
+                customizations: layout.customizations,
+                iconSize: iconSize,
+                maxLabelWidth: labelMaxW,
+                labelFontSize: labelFontSize,
+                showLabel: showLabels,
+                isHovered: viewModel.hoveredItemID == item.id,
+                isPressed: viewModel.pressedItemID == item.id,
+                isSelected: viewModel.selectedItemIDs.contains(item.id),
+                isDropTarget: isDropTarget,
+                isSnapshotMode: isSnapshotMode,
+                iconProvider: viewModel.library.iconProvider
+            )
+        }
+    }
+
+    @ViewBuilder
+    private func editCornerBadge(for item: LayoutItem) -> some View {
+        switch item {
+        case .app(let appID):
+            if let app = viewModel.library.appsByID[appID] {
+                Button {
+                    if app.isSystemApp {
+                        let updated = LayoutEngine.setHidden(
+                            viewModel.library.layout,
+                            appIDs: [app.id],
+                            hidden: true,
+                            capacity: viewModel.preferences.pageCapacity
+                        )
+                        viewModel.applyLayoutChange(updated)
+                    } else {
+                        viewModel.onRequestUninstall?(app)
+                    }
+                } label: {
+                    Image(systemName: app.isSystemApp ? "minus" : "xmark")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 22, height: 22)
+                        .background(Circle().fill(Color.black.opacity(0.62)))
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.35), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .help(app.isSystemApp ? L("context.hide") : L("context.uninstall"))
+            }
+        case .folder:
+            EmptyView()
+        }
+    }
+}

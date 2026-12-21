@@ -1,0 +1,489 @@
+import SwiftUI
+import LaunchNovaCore
+
+/// 启动台根视图：支持多指触控板 0%–100% 连续跟手渐进展开/收起、刘海/灵动岛与程序坞避让、零卡顿文件夹展开与全屏空白点击关闭
+struct LauncherRootView: View {
+    @Bindable var viewModel: LauncherViewModel
+    let interaction: InteractionController
+
+    var body: some View {
+        let isSnapshot = viewModel.isSnapshotMode
+        let progress: CGFloat = isSnapshot ? 1.0 : viewModel.presentationProgress
+        let contentScale: CGFloat = 1.0 + (1.0 - progress) * 0.14
+        let contentOpacity: Double = Double(max(0.0, min(1.0, (progress - 0.06) / 0.94)))
+        let isWindowMode = viewModel.preferences.displayMode == .window
+        let isScrollMode = viewModel.preferences.displayMode == .fullScreenScroll || isWindowMode
+
+        GeometryReader { geo in
+            let size = geo.size
+            let hasFrequent = !viewModel.frequentApps.isEmpty
+
+            // 1. 顶部刘海与第三方灵动岛安全留白（默认开启，确保搜索栏完全低于灵动岛）
+            let searchTopPadding: CGFloat = {
+                if isWindowMode { return 22 }
+                if viewModel.preferences.avoidNotchArea {
+                    return max(viewModel.screenInsets.topNotchAndMenuBar, 44) + 18
+                } else {
+                    return 30
+                }
+            }()
+
+            // 2. 底部程序坞安全留白（仅在不隐藏程序坞的全屏模式下避让）
+            let dockBottomInset: CGFloat = isWindowMode ? 0 : viewModel.screenInsets.dockBottom
+            let topInset = searchTopPadding + DesignSystem.Spacing.searchBarHeight + 24 + (hasFrequent ? 60 : 0)
+            let bottomInset = (isScrollMode ? 24 : DesignSystem.Spacing.pageIndicatorBottomArea) + dockBottomInset
+
+            let metrics = GridMetrics(
+                containerSize: size,
+                rows: viewModel.preferences.rows,
+                columns: viewModel.preferences.columns,
+                iconSize: CGFloat(viewModel.preferences.iconSize),
+                labelFontSize: CGFloat(viewModel.preferences.labelFontSize),
+                topInset: topInset,
+                bottomInset: bottomInset
+            )
+
+            let _ = syncMetrics(metrics)
+
+            let passthroughRects = computePassthroughRects(
+                size: size,
+                searchTopPadding: searchTopPadding,
+                hasFrequent: hasFrequent,
+                dockBottomInset: dockBottomInset,
+                showPageDots: !viewModel.isSearching && !isScrollMode && viewModel.pageCount > 1
+            )
+
+            ZStack {
+                // 1. 背景层：使用 Equatable + 固定 frame 裁切锁定像素，确保文件夹发散展开/收回时背景纹丝不动、零抖动
+                Group {
+                    if isWindowMode {
+                        RoundedRectangle(cornerRadius: DesignSystem.Radius.panel, style: .continuous)
+                            .fill(Color.black.opacity(0.26))
+                            .novaGlass(
+                                in: RoundedRectangle(cornerRadius: DesignSystem.Radius.panel, style: .continuous),
+                                darkness: 0.28,
+                                isSnapshotMode: isSnapshot
+                            )
+                    } else {
+                        BackgroundView(
+                            style: viewModel.preferences.backgroundStyle,
+                            blurRadius: viewModel.preferences.blurRadius,
+                            dimAmount: viewModel.preferences.dimAmount,
+                            customPath: viewModel.preferences.customBackgroundPath,
+                            screen: viewModel.activeScreen,
+                            isSnapshotMode: isSnapshot
+                        )
+                        .equatable()
+                        .frame(width: size.width, height: size.height)
+                        .clipped()
+                    }
+                }
+                .opacity(Double(progress))
+
+                // 独立的透明空白点击承接层
+                if !isSnapshot {
+                    Color.white.opacity(0.001)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            handleBackgroundTap()
+                        }
+                }
+
+                // 2. 主内容容器：跟随手势进度同步做景深缩放与淡入淡出
+                let isFolderOpen = (viewModel.openFolderID != nil)
+                let hideMainGridForFolder = viewModel.isFolderExpanded
+                ZStack {
+                    // 主网格、搜索栏与页码在文件夹发散展开时同步淡出，在缩回原位时同步柔和归位
+                    ZStack {
+                        if viewModel.isSearching {
+                            SearchResultsView(
+                                viewModel: viewModel,
+                                metrics: metrics,
+                                isSnapshotMode: isSnapshot
+                            )
+                            .transition(.opacity)
+                        } else if isScrollMode {
+                            scrollableGridContent(metrics: metrics, isSnapshot: isSnapshot)
+                                .padding(.top, topInset)
+                                .padding(.bottom, bottomInset)
+                        } else {
+                            pagedContent(metrics: metrics, width: size.width, isSnapshot: isSnapshot)
+                        }
+
+                        // 顶部搜索栏 + 可选常用应用条
+                        VStack(spacing: DesignSystem.Spacing.md) {
+                            SearchBarView(viewModel: viewModel)
+                                .padding(.top, searchTopPadding)
+
+                            if hasFrequent {
+                                FrequentRowView(
+                                    apps: viewModel.frequentApps,
+                                    viewModel: viewModel,
+                                    isSnapshotMode: isSnapshot
+                                )
+                            }
+
+                            Spacer(minLength: 0)
+                        }
+
+                        // 底部页码指示胶囊
+                        if !viewModel.isSearching && !isScrollMode {
+                            VStack {
+                                Spacer(minLength: 0)
+                                PageIndicatorView(
+                                    pageCount: viewModel.pageCount,
+                                    currentPage: viewModel.currentPage,
+                                    isSnapshotMode: isSnapshot
+                                ) { selectedPage in
+                                    viewModel.goToPage(selectedPage)
+                                }
+                                .padding(.bottom, 22 + dockBottomInset)
+                            }
+                        }
+
+                        // 全屏 AppKit 指针输入层（分页模式）
+                        if !isSnapshot && !isScrollMode && !viewModel.isSearching && !isFolderOpen {
+                            InputCaptureView(
+                                controller: interaction,
+                                passthroughRects: passthroughRects,
+                                isEnabled: !viewModel.isEditMode
+                            )
+                            .frame(width: size.width, height: size.height)
+                        }
+                    }
+                    .opacity(hideMainGridForFolder ? 0.0 : 1.0)
+                    .allowsHitTesting(!isFolderOpen)
+                    .animation(
+                        isSnapshot ? nil : .easeOut(duration: 0.16 / max(0.5, viewModel.preferences.animationSpeed)),
+                        value: hideMainGridForFolder
+                    )
+
+                    // 编辑模式底部退出按钮提示
+                    if viewModel.isEditMode && !isSnapshot {
+                        VStack {
+                            Spacer(minLength: 0)
+                            Button {
+                                withAnimation(DesignSystem.Motion.quick) {
+                                    viewModel.isEditMode = false
+                                }
+                            } label: {
+                                Text(L("common.done"))
+                                    .font(DesignSystem.Typography.toast)
+                                    .foregroundStyle(DesignSystem.Palette.labelPrimary)
+                                    .padding(.horizontal, 22)
+                                    .padding(.vertical, 8)
+                                    .novaGlass(in: Capsule(), darkness: 0.30, isSnapshotMode: false)
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.bottom, 64 + dockBottomInset)
+                        }
+                    }
+
+                    // 框选矩形
+                    if let marquee = viewModel.marqueeSelection {
+                        MarqueeView(marquee: marquee)
+                    }
+
+                    // 展开的文件夹大面板
+                    if let folderID = viewModel.openFolderID,
+                       let folder = viewModel.library.layout.folder(withID: folderID) {
+                        OpenFolderView(
+                            folder: folder,
+                            viewModel: viewModel,
+                            interaction: interaction,
+                            containerSize: size
+                        )
+                    }
+
+                    // 拖拽跟手浮层（置于最顶层）
+                    if let drag = viewModel.dragSession {
+                        DragOverlayView(
+                            session: drag,
+                            viewModel: viewModel,
+                            iconSize: metrics.effectiveIconSize
+                        )
+                    }
+
+                    // 底部 Toast 轻提示
+                    if let toast = viewModel.toastMessage {
+                        VStack {
+                            Spacer(minLength: 0)
+                            ToastView(message: toast, isSnapshotMode: isSnapshot)
+                                .padding(.bottom, 68 + dockBottomInset)
+                        }
+                    }
+                }
+                .scaleEffect(contentScale)
+                .opacity(contentOpacity)
+            }
+            .frame(width: size.width, height: size.height)
+            .clipped()
+            .coordinateSpace(name: "launcherRoot")
+        }
+        .ignoresSafeArea()
+    }
+
+    private func computePassthroughRects(
+        size: CGSize,
+        searchTopPadding: CGFloat,
+        hasFrequent: Bool,
+        dockBottomInset: CGFloat,
+        showPageDots: Bool
+    ) -> [CGRect] {
+        var rects: [CGRect] = []
+
+        let sw = DesignSystem.Spacing.searchBarWidth + 12
+        let sh = DesignSystem.Spacing.searchBarHeight + 8
+        rects.append(CGRect(
+            x: (size.width - sw) / 2,
+            y: searchTopPadding - 4,
+            width: sw,
+            height: sh
+        ))
+
+        if hasFrequent {
+            let fw = min(size.width * 0.78, 860)
+            rects.append(CGRect(
+                x: (size.width - fw) / 2,
+                y: searchTopPadding + DesignSystem.Spacing.searchBarHeight + 8,
+                width: fw,
+                height: 52
+            ))
+        }
+
+        if showPageDots {
+            let pw = max(80, CGFloat(viewModel.pageCount) * 18 + 36)
+            let ph: CGFloat = 34
+            rects.append(CGRect(
+                x: (size.width - pw) / 2,
+                y: size.height - dockBottomInset - 22 - ph,
+                width: pw,
+                height: ph
+            ))
+        }
+
+        return rects
+    }
+
+    private func syncMetrics(_ metrics: GridMetrics) -> Bool {
+        interaction.currentMetrics = metrics
+        return true
+    }
+
+    private func handleBackgroundTap() {
+        if viewModel.isEditMode {
+            withAnimation(DesignSystem.Motion.quick) { viewModel.isEditMode = false }
+        } else if viewModel.openFolderID != nil {
+            viewModel.closeOpenFolder()
+        } else if viewModel.preferences.clickEmptyToClose {
+            viewModel.onRequestDismiss?()
+        }
+    }
+
+    /// 仅渲染 currentPage-1 ... currentPage+1 三页，保证高帧率与低内存占用
+    @ViewBuilder
+    private func pagedContent(metrics: GridMetrics, width: CGFloat, isSnapshot: Bool) -> some View {
+        let pages = viewModel.displayPages
+        let total = pages.count
+        let lower = max(0, viewModel.currentPage - 1)
+        let upper = min(max(0, total - 1), viewModel.currentPage + 1)
+
+        ZStack(alignment: .topLeading) {
+            ForEach(lower...upper, id: \.self) { pageIdx in
+                let offsetX = CGFloat(pageIdx - viewModel.currentPage) * width + viewModel.pageDragOffset
+                PageView(
+                    items: pages.indices.contains(pageIdx) ? pages[pageIdx] : [],
+                    metrics: metrics,
+                    viewModel: viewModel,
+                    isSnapshotMode: isSnapshot
+                )
+                .offset(x: offsetX)
+            }
+        }
+        .animation(
+            isSnapshot ? nil : DesignSystem.Motion.scaled(DesignSystem.Motion.standard, speed: viewModel.preferences.animationSpeed),
+            value: viewModel.currentPage
+        )
+    }
+
+    /// 全屏滚动模式 & 现代窗口模式的垂直滚动网格（悬停状态完全局部化，零全局 Diff）
+    @ViewBuilder
+    private func scrollableGridContent(metrics: GridMetrics, isSnapshot: Bool) -> some View {
+        let allItems = viewModel.displayPages.flatMap { $0 }
+        let cols = max(3, viewModel.preferences.columns)
+        let iconSize = min(metrics.effectiveIconSize, 92)
+        let labelMaxW = max(iconSize + 44, metrics.cellWidth * 0.90)
+        let minContentHeight = max(200, metrics.gridRect.height)
+
+        let gridBody = ZStack(alignment: .top) {
+            Color.white.opacity(0.001)
+                .frame(maxWidth: .infinity, minHeight: minContentHeight)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    handleBackgroundTap()
+                }
+
+            LazyVGrid(
+                columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: cols),
+                spacing: 24
+            ) {
+                ForEach(allItems, id: \.id) { item in
+                    switch item {
+                    case .app(let appID):
+                        if let app = viewModel.library.appsByID[appID] {
+                            ScrollableAppCell(
+                                app: app,
+                                itemID: item.id,
+                                iconSize: iconSize,
+                                labelMaxW: labelMaxW,
+                                isSnapshot: isSnapshot,
+                                viewModel: viewModel
+                            )
+                        }
+
+                    case .folder(let folder):
+                        ScrollableFolderCell(
+                            folder: folder,
+                            itemID: item.id,
+                            iconSize: iconSize,
+                            labelMaxW: labelMaxW,
+                            isSnapshot: isSnapshot,
+                            viewModel: viewModel
+                        )
+                    }
+                }
+            }
+            .padding(.horizontal, max(36, metrics.horizontalPadding * 0.72))
+            .padding(.vertical, 12)
+        }
+
+        if isSnapshot {
+            gridBody
+        } else {
+            ScrollView(.vertical, showsIndicators: true) {
+                gridBody
+            }
+        }
+    }
+}
+
+/// 滚动模式下的独立应用单元格：局部悬停状态避免触发整屏重绘
+private struct ScrollableAppCell: View {
+    let app: AppRecord
+    let itemID: String
+    let iconSize: CGFloat
+    let labelMaxW: CGFloat
+    let isSnapshot: Bool
+    let viewModel: LauncherViewModel
+
+    @State private var isHovered: Bool = false
+
+    var body: some View {
+        let layout = viewModel.library.layout
+        AppTileView(
+            app: app,
+            displayName: layout.displayName(for: app),
+            customIconFile: layout.customizations[app.id]?.customIconFile,
+            iconSize: iconSize,
+            maxLabelWidth: labelMaxW,
+            labelFontSize: CGFloat(viewModel.preferences.labelFontSize),
+            showLabel: viewModel.preferences.showLabels,
+            isRunning: viewModel.library.isRunning(app),
+            isNew: layout.isAppNew(app.id),
+            isHovered: isHovered,
+            isPressed: false,
+            isSelected: viewModel.selectedItemIDs.contains(itemID),
+            isFocused: false,
+            isSnapshotMode: isSnapshot,
+            iconProvider: viewModel.library.iconProvider
+        )
+        .onHover { isHovered = $0 }
+        .onTapGesture {
+            viewModel.launchApp(app)
+        }
+        .contextMenu {
+            Button(L("context.open")) { viewModel.launchApp(app) }
+            Button(L("context.show_in_finder")) {
+                viewModel.onRequestDismiss?()
+                AppActions.showInFinder(app)
+            }
+            Button(L("context.get_info")) {
+                viewModel.onRequestDismiss?()
+                AppActions.showGetInfo(app)
+            }
+            Divider()
+            Button(L("context.hide")) {
+                let updated = LayoutEngine.setHidden(
+                    viewModel.library.layout,
+                    appIDs: [app.id],
+                    hidden: true,
+                    capacity: viewModel.preferences.pageCapacity
+                )
+                viewModel.applyLayoutChange(updated)
+            }
+            if !app.isSystemApp {
+                Button(L("context.uninstall")) {
+                    viewModel.onRequestUninstall?(app)
+                }
+            }
+        }
+    }
+}
+
+/// 滚动模式下的独立文件夹单元格：精确捕获当前屏幕中心点，供文件夹从原位发散展开与缩回
+private struct ScrollableFolderCell: View {
+    let folder: Folder
+    let itemID: String
+    let iconSize: CGFloat
+    let labelMaxW: CGFloat
+    let isSnapshot: Bool
+    let viewModel: LauncherViewModel
+
+    @State private var isHovered: Bool = false
+    @State private var tileCenterInRoot: CGPoint?
+
+    var body: some View {
+        let layout = viewModel.library.layout
+        FolderTileView(
+            folder: folder,
+            appsByID: viewModel.library.appsByID,
+            customizations: layout.customizations,
+            iconSize: iconSize,
+            maxLabelWidth: labelMaxW,
+            labelFontSize: CGFloat(viewModel.preferences.labelFontSize),
+            showLabel: viewModel.preferences.showLabels,
+            isHovered: isHovered,
+            isPressed: false,
+            isSelected: viewModel.selectedItemIDs.contains(itemID),
+            isDropTarget: false,
+            isSnapshotMode: isSnapshot,
+            iconProvider: viewModel.library.iconProvider
+        )
+        .background(
+            GeometryReader { tileGeo in
+                let frame = tileGeo.frame(in: .named("launcherRoot"))
+                Color.clear
+                    .onAppear {
+                        tileCenterInRoot = CGPoint(x: frame.midX, y: frame.midY)
+                    }
+                    .onChange(of: frame) { _, newFrame in
+                        tileCenterInRoot = CGPoint(x: newFrame.midX, y: newFrame.midY)
+                    }
+            }
+        )
+        .onHover { isHovered = $0 }
+        .onTapGesture {
+            viewModel.openFolder(folder.id, from: tileCenterInRoot)
+        }
+        .contextMenu {
+            Button(L("context.ungroup")) {
+                let updated = LayoutEngine.ungroup(
+                    viewModel.library.layout,
+                    folderID: folder.id,
+                    capacity: viewModel.preferences.pageCapacity
+                )
+                viewModel.applyLayoutChange(updated)
+            }
+        }
+    }
+}

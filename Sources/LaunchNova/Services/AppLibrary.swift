@@ -1,0 +1,225 @@
+import AppKit
+import Observation
+import LaunchNovaCore
+
+/// 应用库与状态协调服务：负责扫描、FSEvents 增量同步、运行状态跟踪、使用统计与持久化
+@MainActor
+@Observable
+final class AppLibrary {
+    let persistence: PersistenceStore
+    let snapshotStore: SnapshotStore
+    let usageStore: UsageStore
+    let iconProvider: IconProvider
+    let preferences: PreferencesStore
+
+    /// 所有已安装应用字典（key = AppRecord.id）
+    private(set) var appsByID: [String: AppRecord] = [:]
+    /// 已排序的全部应用列表
+    private(set) var allApps: [AppRecord] = []
+    /// 当前自定义布局（真相来源）
+    private(set) var layout: Layout
+    /// 正在运行的应用路径集合（用于显示运行状态小圆点）
+    private(set) var runningAppPaths: Set<String> = []
+    /// 预构建的搜索引擎索引
+    private(set) var searchIndex: SearchIndex = SearchIndex(apps: [])
+    /// 布局与使用统计单调递增版本号（供 ViewModel 极速 O(1) 判断分页缓存是否失效）
+    private(set) var layoutRevision: Int = 0
+    private(set) var usageRevision: Int = 0
+
+    /// 使用统计内存镜像（供视图刷新）
+    private(set) var usageSnapshot: [String: AppUsageRecord] = [:] {
+        didSet { usageRevision += 1 }
+    }
+
+    private let directoryWatcher = DirectoryWatcher()
+    private var workspaceObservers: [NSObjectProtocol] = []
+    private var rescanTask: Task<Void, Never>?
+
+    init(preferences: PreferencesStore, persistence: PersistenceStore = PersistenceStore()) {
+        self.preferences = preferences
+        self.persistence = persistence
+        self.snapshotStore = SnapshotStore(directory: persistence.snapshotsDirectory)
+        self.usageStore = UsageStore(storageURL: persistence.usageFileURL)
+        self.iconProvider = IconProvider(persistence: persistence)
+        self.layout = persistence.loadLayout() ?? Layout()
+        self.usageSnapshot = usageStore.allRecords()
+
+        refreshRunningApps()
+        observeWorkspaceNotifications()
+    }
+
+    /// 初次启动异步加载全部应用，后台预热图标缓存，并启动目录实时监听
+    func bootstrap() async {
+        await rescanApps(seedSpotlight: true)
+        iconProvider.prewarm(apps: allApps, customizations: layout.customizations)
+        restartDirectoryWatcher()
+    }
+
+    /// 同步快速加载（仅供 `--render-snapshot` 离屏渲染模式使用）
+    func loadSynchronouslyForSnapshot() {
+        let dirs = AppScanner.defaultScanDirectories() + preferences.customScanPaths
+        let scanned = AppScanner.scan(directories: dirs)
+        applyScannedApps(scanned, markNewAsBadge: false)
+        usageStore.seedFromSpotlight(apps: scanned)
+        usageSnapshot = usageStore.allRecords()
+    }
+
+    /// 异步重新扫描应用目录并对账布局
+    func rescanApps(seedSpotlight: Bool = false) async {
+        let customDirs = preferences.customScanPaths
+        let scanned = await AppScanner.scanAsync(customDirectories: customDirs)
+        let hadPersisted = !layout.allReferencedAppIDs().isEmpty
+        applyScannedApps(scanned, markNewAsBadge: hadPersisted)
+
+        if seedSpotlight {
+            let store = usageStore
+            await withCheckedContinuation { continuation in
+                DispatchQueue.global(qos: .utility).async {
+                    store.seedFromSpotlight(apps: scanned)
+                    continuation.resume()
+                }
+            }
+            usageSnapshot = usageStore.allRecords()
+        }
+    }
+
+    /// 更新布局并原子持久化
+    func commitLayout(_ newLayout: Layout, saveToDisk: Bool = true) {
+        layout = newLayout
+        layoutRevision += 1
+        rebuildSearchIndex()
+        if saveToDisk {
+            try? persistence.saveLayout(newLayout)
+        }
+    }
+
+    /// 在高影响操作前留存自动快照
+    func createAutoSnapshot(reason: String) {
+        _ = try? snapshotStore.createSnapshot(layout: layout, reason: reason)
+    }
+
+    /// 记录一次由启动台发起的启动，同时清除该应用的“新安装”标记
+    func recordAppLaunch(_ app: AppRecord) {
+        usageStore.recordLaunch(appID: app.id)
+        usageSnapshot = usageStore.allRecords()
+        if layout.isAppNew(app.id) {
+            let updated = LayoutEngine.clearNewBadge(layout, appID: app.id)
+            commitLayout(updated)
+        }
+    }
+
+    /// 获取最常用的前 N 个应用
+    func topFrequentApps(limit: Int = 7) -> [AppRecord] {
+        let ids = usageStore.topFrequentAppIDs(
+            limit: limit,
+            availableAppIDs: Set(appsByID.keys),
+            customizations: layout.customizations
+        )
+        return ids.compactMap { appsByID[$0] }
+    }
+
+    /// 判断应用是否正在运行
+    func isRunning(_ app: AppRecord) -> Bool {
+        runningAppPaths.contains(app.path)
+    }
+
+    /// 根据当前自定义目录重启 FSEvents 监听
+    func restartDirectoryWatcher() {
+        let dirs = AppScanner.defaultScanDirectories() + preferences.customScanPaths
+        directoryWatcher.start(directories: dirs, latency: 1.0) { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.scheduleDebouncedRescan()
+            }
+        }
+    }
+
+    func flushOnTerminate() {
+        directoryWatcher.stop()
+        usageStore.flush()
+        try? persistence.saveLayout(layout)
+    }
+
+    // MARK: - 内部实现
+
+    private func applyScannedApps(_ scanned: [AppRecord], markNewAsBadge: Bool) {
+        allApps = scanned
+        appsByID = Dictionary(uniqueKeysWithValues: scanned.map { ($0.id, $0) })
+
+        let reconciled = LayoutEngine.reconcile(
+            layout,
+            installed: scanned,
+            capacity: preferences.pageCapacity,
+            markNewAsBadge: markNewAsBadge
+        )
+        if reconciled.pages != layout.pages || reconciled.customizations != layout.customizations {
+            layout = reconciled
+            try? persistence.saveLayout(reconciled)
+        }
+        layoutRevision += 1
+        rebuildSearchIndex()
+    }
+
+    private func rebuildSearchIndex() {
+        searchIndex = SearchIndex(apps: allApps, customizations: layout.customizations)
+    }
+
+    private func scheduleDebouncedRescan() {
+        rescanTask?.cancel()
+        rescanTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled else { return }
+            await self?.rescanApps(seedSpotlight: false)
+        }
+    }
+
+    private func refreshRunningApps() {
+        let paths = NSWorkspace.shared.runningApplications.compactMap { app -> String? in
+            guard let url = app.bundleURL else { return nil }
+            return AppRecord.normalizePath(url.path)
+        }
+        runningAppPaths = Set(paths)
+    }
+
+    private func observeWorkspaceNotifications() {
+        let nc = NSWorkspace.shared.notificationCenter
+
+        let launchObs = nc.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) { [weak self] note in
+            guard let self,
+                  let running = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  let url = running.bundleURL else { return }
+            let path = AppRecord.normalizePath(url.path)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.runningAppPaths.insert(path)
+                if self.appsByID[path] != nil {
+                    self.usageStore.recordLaunch(appID: path)
+                    self.usageSnapshot = self.usageStore.allRecords()
+                }
+            }
+        }
+
+        let termObs = nc.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { [weak self] note in
+            guard let self,
+                  let running = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  let url = running.bundleURL else { return }
+            let path = AppRecord.normalizePath(url.path)
+            Task { @MainActor [weak self] in
+                self?.runningAppPaths.remove(path)
+            }
+        }
+
+        let actObs = nc.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
+            guard let self,
+                  let running = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  let url = running.bundleURL else { return }
+            let path = AppRecord.normalizePath(url.path)
+            Task { @MainActor [weak self] in
+                guard let self, self.appsByID[path] != nil else { return }
+                self.usageStore.recordActivation(appID: path)
+                self.usageSnapshot = self.usageStore.allRecords()
+            }
+        }
+
+        workspaceObservers = [launchObs, termObs, actObs]
+    }
+}

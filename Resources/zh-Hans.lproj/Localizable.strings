@@ -1,0 +1,73 @@
+/* 通用 */
+"app.name" = "LaunchNova";
+"common.ok" = "好";
+"common.cancel" = "取消";
+"common.done" = "完成";
+"common.close" = "关闭";
+"common.confirm" = "确认";
+"common.reset" = "重置";
+"common.delete" = "删除";
+"common.undo" = "撤销";
+"common.redo" = "重做";
+
+/* 菜单栏 */
+"menu.open" = "打开 LaunchNova";
+"menu.reorganize" = "整理布局…";
+"menu.import_export" = "导入 / 导出布局…";
+"menu.settings" = "设置…";
+"menu.quit" = "退出 LaunchNova";
+
+/* 搜索栏与启动台 */
+"search.placeholder" = "搜索应用、拼音或首字母…";
+"search.no_results" = "未找到匹配的应用";
+"launcher.frequent" = "常用";
+"launcher.untitled_folder" = "未命名文件夹";
+"launcher.drag_only_custom" = "仅在“自定义”排序模式下可以拖拽调整顺序";
+"launcher.new_badge" = "新";
+
+/* 排序模式 */
+"sort.custom" = "自定义";
+"sort.name" = "名称";
+"sort.date_added" = "添加日期";
+"sort.last_used" = "最近使用";
+"sort.use_count" = "使用频次";
+"sort.category" = "分类";
+"sort.ascending" = "升序";
+"sort.descending" = "降序";
+
+/* 文件夹位置 */
+"folder_placement.before" = "应用之前";
+"folder_placement.after" = "应用之后";
+"folder_placement.mixed" = "与应用混排";
+
+/* 显示模式 */
+"display_mode.fullscreen_paged" = "全屏分页";
+"display_mode.fullscreen_scroll" = "全屏滚动";
+"display_mode.window" = "窗口模式";
+
+/* 背景样式 */
+"background.blurred_wallpaper" = "模糊壁纸";
+"background.liquid_glass" = "液态玻璃";
+"background.vibrancy" = "系统毛玻璃";
+"background.solid" = "纯色暗幕";
+"background.custom_image" = "自定义图片";
+
+/* 右键菜单 */
+"context.open" = "打开";
+"context.show_in_finder" = "在访达中显示";
+"context.get_info" = "显示简介";
+"context.add_to_dock" = "添加到程序坞";
+"context.rename" = "重命名…";
+"context.change_icon" = "更换图标…";
+"context.restore_icon" = "恢复默认图标";
+"context.hide" = "隐藏";
+"context.unhide" = "取消隐藏";
+"context.quit_app" = "退出";
+"context.force_quit_app" = "强制退出";
+"context.uninstall" = "卸载应用…";
+"context.folder_color" = "文件夹色调";
+"context.ungroup" = "解散文件夹";
+"context.merge_new_folder" = "合并到新文件夹";
+"context.move_to_page" = "移动到页面";
+"context.edit_mode" = "编辑模式";
+"context.hidden_apps" = "隐藏的应用…";

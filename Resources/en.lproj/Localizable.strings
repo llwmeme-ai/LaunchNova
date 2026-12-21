@@ -1,0 +1,73 @@
+/* Common */
+"app.name" = "LaunchNova";
+"common.ok" = "OK";
+"common.cancel" = "Cancel";
+"common.done" = "Done";
+"common.close" = "Close";
+"common.confirm" = "Confirm";
+"common.reset" = "Reset";
+"common.delete" = "Delete";
+"common.undo" = "Undo";
+"common.redo" = "Redo";
+
+/* Menu Bar */
+"menu.open" = "Open LaunchNova";
+"menu.reorganize" = "Reorganize Layout…";
+"menu.import_export" = "Import / Export Layout…";
+"menu.settings" = "Settings…";
+"menu.quit" = "Quit LaunchNova";
+
+/* Search & Launcher */
+"search.placeholder" = "Search apps, pinyin or initials…";
+"search.no_results" = "No Matching Applications";
+"launcher.frequent" = "Frequent";
+"launcher.untitled_folder" = "Untitled Folder";
+"launcher.drag_only_custom" = "Reordering is only available in Custom sort mode";
+"launcher.new_badge" = "New";
+
+/* Sort Modes */
+"sort.custom" = "Custom";
+"sort.name" = "Name";
+"sort.date_added" = "Date Added";
+"sort.last_used" = "Last Used";
+"sort.use_count" = "Most Used";
+"sort.category" = "Category";
+"sort.ascending" = "Ascending";
+"sort.descending" = "Descending";
+
+/* Folder Placement */
+"folder_placement.before" = "Before Apps";
+"folder_placement.after" = "After Apps";
+"folder_placement.mixed" = "Mixed with Apps";
+
+/* Display Modes */
+"display_mode.fullscreen_paged" = "Full Screen Paged";
+"display_mode.fullscreen_scroll" = "Full Screen Scroll";
+"display_mode.window" = "Window Mode";
+
+/* Background Styles */
+"background.blurred_wallpaper" = "Blurred Wallpaper";
+"background.liquid_glass" = "Liquid Glass";
+"background.vibrancy" = "System Vibrancy";
+"background.solid" = "Solid Dim";
+"background.custom_image" = "Custom Image";
+
+/* Context Menu */
+"context.open" = "Open";
+"context.show_in_finder" = "Show in Finder";
+"context.get_info" = "Get Info";
+"context.add_to_dock" = "Add to Dock";
+"context.rename" = "Rename…";
+"context.change_icon" = "Change Icon…";
+"context.restore_icon" = "Restore Default Icon";
+"context.hide" = "Hide";
+"context.unhide" = "Unhide";
+"context.quit_app" = "Quit";
+"context.force_quit_app" = "Force Quit";
+"context.uninstall" = "Uninstall…";
+"context.folder_color" = "Folder Tint";
+"context.ungroup" = "Ungroup Folder";
+"context.merge_new_folder" = "Move to New Folder";
+"context.move_to_page" = "Move to Page";
+"context.edit_mode" = "Edit Mode";
+"context.hidden_apps" = "Hidden Apps…";
