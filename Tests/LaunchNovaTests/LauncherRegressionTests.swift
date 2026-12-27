@@ -162,6 +162,64 @@ final class LauncherRegressionTests: XCTestCase {
     }
 
     @MainActor
+    func testAppLongPressToleratesSmallPointerMovements() async throws {
+        let model = try makeModel(count: 1)
+        let controller = InteractionController(viewModel: model)
+        let start = controller.currentMetrics.iconCenter(forIndex: 0)
+        let limit = CGPoint(x: start.x + 8, y: start.y)
+        var dismissed = false
+        model.onRequestDismissWithoutRestore = { dismissed = true }
+        controller.handleMouseDown(at: start, modifiers: [])
+        // 来回移动的路程超过 8 点，但指针始终在按下位置的容差内。
+        for point in [CGPoint(x: start.x + 3, y: start.y + 3),
+                      CGPoint(x: start.x - 5, y: start.y), limit] {
+            controller.handleMouseDragged(at: point, modifiers: [])
+            XCTAssertNil(model.dragSession)
+        }
+        XCTAssertFalse(model.isEditMode)
+        try await Task.sleep(for: .milliseconds(650))
+        XCTAssertTrue(model.isEditMode)
+        XCTAssertNil(model.pressedItemID)
+        controller.handleMouseUp(at: limit, modifiers: [])
+        XCTAssertTrue(model.isEditMode)
+        XCTAssertFalse(dismissed)
+        XCTAssertFalse(model.canUndo)
+    }
+
+    @MainActor
+    func testAppDragBeyondToleranceCancelsLongPressEvenAfterReturning() async throws {
+        let model = try makeModel(count: 1)
+        let controller = InteractionController(viewModel: model)
+        let start = controller.currentMetrics.iconCenter(forIndex: 0)
+        let outside = CGPoint(x: start.x + 6, y: start.y + 6)
+        controller.handleMouseDown(at: start, modifiers: [])
+        controller.handleMouseDragged(at: outside, modifiers: [])
+        XCTAssertEqual(model.dragSession?.currentPoint, outside)
+        controller.handleMouseDragged(at: start, modifiers: [])
+        try await Task.sleep(for: .milliseconds(650))
+        XCTAssertFalse(model.isEditMode)
+        XCTAssertEqual(model.dragSession?.currentPoint, start)
+        controller.handleMouseUp(at: start, modifiers: [])
+        XCTAssertNil(model.dragSession)
+        XCTAssertFalse(model.canUndo)
+    }
+
+    @MainActor
+    func testScrollableGridAcceptsFirstDragAtEightPoints() async throws {
+        let model = try makeModel(count: 1)
+        let controller = InteractionController(viewModel: model)
+        let app = try XCTUnwrap(model.library.allApps.first)
+        let start = CGPoint(x: 300, y: 200)
+        let point = CGPoint(x: 308, y: 200)
+        for mode in [DisplayMode.fullScreenScroll, .window] {
+            model.preferences.displayMode = mode
+            controller.beginScrollableAppDrag(appID: app.id, from: start, at: point)
+            XCTAssertEqual(model.dragSession?.currentPoint, point)
+            controller.cancelPointerInteraction()
+        }
+    }
+
+    @MainActor
     func testEditModeSuppressesLaunchAndTypingExitsEditing() async throws {
         let model = try makeModel()
         var dismissed = false

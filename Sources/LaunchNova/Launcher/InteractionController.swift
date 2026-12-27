@@ -61,6 +61,7 @@ final class InteractionController {
     var currentMetrics: GridMetrics = GridMetrics(containerSize: CGSize(width: 1440, height: 900), rows: 5, columns: 7)
 
     // 按下追踪状态
+    private static let clickTolerance: CGFloat = 8
     private var mouseDownPoint: CGPoint?
     private var mouseDownItem: LayoutItem?
     private var mouseDownModifiers: NSEvent.ModifierFlags = []
@@ -202,8 +203,10 @@ final class InteractionController {
             return
         }
 
-        // 2. 拖拽条目
-        if !didStartDrag && distance > 4 {
+        // 分页应用长按与点击共用容差。滚动网格已由 SwiftUI 判定起拖，不能再拦截首个拖动事件。
+        let isAppLongPress = longPressTask != nil && mouseDownItem?.appIDValue != nil
+        let dragThreshold: CGFloat = isAppLongPress ? Self.clickTolerance : 4
+        if !didStartDrag && distance > dragThreshold {
             longPressTask?.cancel()
             longPressTask = nil
 
@@ -310,8 +313,8 @@ final class InteractionController {
             return
         }
 
-        // 3. 普通点击（未拖拽，放宽至 8pt 容差避免触控板轻点轻微滑动导致不关闭）
-        guard let start = mouseDownPoint, hypot(point.x - start.x, point.y - start.y) <= 8 else { return }
+        // 3. 普通点击，允许按住期间有轻微移动。
+        guard let start = mouseDownPoint, hypot(point.x - start.x, point.y - start.y) <= Self.clickTolerance else { return }
 
         if let item = mouseDownItem {
             if modifiers.contains(.command) {
