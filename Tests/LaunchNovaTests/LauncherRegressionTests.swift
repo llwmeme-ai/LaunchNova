@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 import LaunchNovaCore
 @testable import LaunchNova
@@ -356,5 +357,105 @@ extension LauncherRegressionTests {
         model.goToPage(0)
         model.preferences.displayMode = .window
         XCTAssertNil(model.folderForPresentation)
+    }
+}
+
+extension LauncherRegressionTests {
+    @MainActor
+    func testHoldKeepsSearchAndSuppressesReleaseAcrossDisplayModes() async throws {
+        for mode in DisplayMode.allCases {
+            let model = try makeModel(count: 3)
+            model.preferences.displayMode = mode
+            model.searchQuery = "Demo"
+            model.selectedSearchIndex = 1
+            let results = model.searchResults.map(\.id)
+            let controller = InteractionController(viewModel: model)
+            var dismissed = false
+            model.onRequestDismissWithoutRestore = { dismissed = true }
+            controller.beginPrimaryPress(modifiers: [])
+            controller.recognizeTileHold()
+            XCTAssertTrue(model.isEditMode)
+            XCTAssertEqual(model.searchQuery, "Demo")
+            XCTAssertEqual(model.selectedSearchIndex, 1)
+            XCTAssertEqual(model.searchResults.map(\.id), results)
+            controller.interruptPress()
+            XCTAssertTrue(model.isEditMode)
+            controller.activateTile(model.library.allApps[0])
+            controller.endPrimaryPress()
+            XCTAssertFalse(dismissed)
+            model.searchQuery = ""
+            XCTAssertFalse(model.isEditMode)
+        }
+    }
+
+    @MainActor
+    func testInterruptedPressCannotActivateOrEnterEditMode() async throws {
+        let model = try makeModel(count: 2)
+        model.preferences.displayMode = .fullScreenScroll
+        let controller = InteractionController(viewModel: model)
+        var dismissed = false
+        model.onRequestDismissWithoutRestore = { dismissed = true }
+        controller.beginPrimaryPress(modifiers: [])
+        controller.interruptPress()
+        controller.recognizeTileHold()
+        controller.activateTile(model.library.allApps[0])
+        XCTAssertFalse(dismissed)
+        XCTAssertFalse(model.isEditMode)
+        controller.endPrimaryPress()
+        for flags: NSEvent.ModifierFlags in [.command, .control] {
+            controller.beginPrimaryPress(modifiers: flags)
+            controller.recognizeTileHold()
+            controller.endPrimaryPress()
+            XCTAssertFalse(model.isEditMode)
+        }
+        controller.beginPrimaryPress(modifiers: [])
+        controller.cancelPointerInteraction()
+        controller.recognizeTileHold()
+        XCTAssertFalse(model.isEditMode)
+        controller.beginPrimaryPress(modifiers: [])
+        controller.recognizeTileHold()
+        XCTAssertTrue(model.isEditMode)
+    }
+
+    @MainActor
+    func testScrollCancelsPagedPressAndPreservesActiveDrag() async throws {
+        let model = try makeModel(count: 2)
+        let controller = InteractionController(viewModel: model)
+        let start = controller.currentMetrics.iconCenter(forIndex: 0)
+        var dismissed = false
+        model.onRequestDismissWithoutRestore = { dismissed = true }
+        controller.handleMouseDown(at: start, modifiers: [])
+        controller.interruptPress()
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertNil(model.pressedItemID)
+        XCTAssertFalse(model.isEditMode)
+        controller.handleMouseUp(at: start, modifiers: [])
+        XCTAssertFalse(dismissed)
+
+        controller.handleMouseDown(at: start, modifiers: [])
+        controller.handleMouseDragged(at: CGPoint(x: start.x + 12, y: start.y), modifiers: [])
+        let drag = try XCTUnwrap(model.dragSession)
+        controller.interruptPress()
+        XCTAssertEqual(model.dragSession, drag)
+        controller.cancelPointerInteraction()
+        XCTAssertFalse(model.canUndo)
+    }
+
+    @MainActor
+    func testGridDragTakesPrecedenceOverHoldInScrollableModes() async throws {
+        for mode in [DisplayMode.fullScreenScroll, .window] {
+            let model = try makeModel(count: 2)
+            model.preferences.displayMode = mode
+            let controller = InteractionController(viewModel: model)
+            let start = CGPoint(x: 200, y: 200)
+            controller.beginPrimaryPress(modifiers: [])
+            controller.beginScrollableAppDrag(appID: model.library.allApps[0].id, from: start,
+                                               at: CGPoint(x: start.x + 8, y: start.y))
+            controller.recognizeTileHold()
+            controller.interruptPress()
+            XCTAssertNotNil(model.dragSession)
+            XCTAssertFalse(model.isEditMode)
+            controller.cancelPointerInteraction()
+        }
     }
 }

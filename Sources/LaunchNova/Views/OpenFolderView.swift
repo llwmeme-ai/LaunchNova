@@ -85,7 +85,11 @@ struct OpenFolderView: View {
                 .frame(width: containerSize.width, height: containerSize.height)
                 .contentShape(Rectangle())
                 .onTapGesture {
-                    viewModel.closeOpenFolder()
+                    if viewModel.isEditMode {
+                        viewModel.isEditMode = false
+                    } else {
+                        viewModel.closeOpenFolder()
+                    }
                 }
 
             VStack(spacing: 0) {
@@ -120,6 +124,12 @@ struct OpenFolderView: View {
                     .geometryGroup()
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, FolderPanelMetrics.gridInset)
+                    .background {
+                        if viewModel.isEditMode {
+                            Color.clear.contentShape(Rectangle())
+                                .onTapGesture { viewModel.isEditMode = false }
+                        }
+                    }
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .modifier(FolderScrollControl(direction: direction, folderID: folder.id,
@@ -215,9 +225,7 @@ private struct FolderInnerAppCell: View {
         .opacity(isLifted ? 0 : 1)
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
-        .onTapGesture {
-            viewModel.launchApp(app)
-        }
+        .onTapGesture { interaction.activateTile(app) }
         .gesture(
             DragGesture(minimumDistance: 6, coordinateSpace: .named("launcherRoot"))
                 .onChanged { value in
@@ -229,6 +237,7 @@ private struct FolderInnerAppCell: View {
                 }
                 .onEnded { _ in dragStarted = false }
         )
+        .modifier(EditableAppTile(app: app, interaction: interaction, lifted: isLifted))
         .contextMenu {
             Button(L("context.open")) { viewModel.launchApp(app) }
             Button("移出文件夹") {

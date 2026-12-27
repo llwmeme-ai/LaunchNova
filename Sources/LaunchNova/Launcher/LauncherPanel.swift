@@ -21,6 +21,20 @@ final class LauncherPanel: NSPanel {
     // 文件夹越界或滚动后原 SwiftUI 单元格可能被移除，由面板继续接收拖动与松手。
     // 在同一窗口内接续拖动，同时保留原事件分发，让系统正常结束手势。
     override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown:
+            interaction?.beginPrimaryPress(modifiers: event.modifierFlags)
+        case .scrollWheel where event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0:
+            interaction?.interruptPress()
+        case .rightMouseDown:
+            interaction?.interruptPress()
+        default:
+            break
+        }
+        defer {
+            if event.type == .leftMouseUp { interaction?.endPrimaryPress() }
+        }
+
         if let interaction, interaction.needsPanelDragEvents,
            let content = contentView,
            event.type == .leftMouseDragged || event.type == .leftMouseUp {

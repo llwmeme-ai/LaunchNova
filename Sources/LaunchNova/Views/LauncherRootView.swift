@@ -120,7 +120,7 @@ struct LauncherRootView: View {
                             if hasFrequent {
                                 FrequentRowView(
                                     apps: viewModel.frequentApps,
-                                    viewModel: viewModel,
+                                    interaction: interaction,
                                     isSnapshotMode: isSnapshot
                                 )
                                 .frame(maxWidth: min(size.width * 0.78, 860))
@@ -165,7 +165,7 @@ struct LauncherRootView: View {
                     )
 
                     // 编辑模式底部退出按钮提示
-                    if viewModel.isEditMode && !isSnapshot {
+                    if viewModel.isEditMode && !isSnapshot && !isFolderOpen {
                         VStack {
                             Spacer(minLength: 0)
                             Button {
@@ -407,7 +407,7 @@ private struct ScrollableAppCell: View {
             iconProvider: viewModel.library.iconProvider
         )
         .onHover { isHovered = $0 }
-        .onTapGesture { viewModel.launchApp(app) }
+        .onTapGesture { interaction.activateTile(app) }
         .gesture(
             DragGesture(minimumDistance: 8, coordinateSpace: .named("launcherRoot"))
                 .onChanged { value in
@@ -418,12 +418,8 @@ private struct ScrollableAppCell: View {
                 .onEnded { _ in dragStarted = false }
         )
         .opacity(viewModel.dragSession?.leadItemID == itemID ? 0.22 : 1)
-        .editJiggle(active: viewModel.isEditMode && !isSnapshot, seed: itemID)
-        .overlay(alignment: .topLeading) {
-            if viewModel.isEditMode && !isSnapshot {
-                EditAppBadge(app: app, viewModel: viewModel)
-            }
-        }
+        .modifier(EditableAppTile(app: app, interaction: interaction,
+                                  lifted: viewModel.dragSession?.leadItemID == itemID))
         .overlay {
             if !isSnapshot { ItemMenuOverlay(item: .app(app.id), interaction: interaction) }
         }

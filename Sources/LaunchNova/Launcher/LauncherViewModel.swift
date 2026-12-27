@@ -50,7 +50,7 @@ final class LauncherViewModel {
     var searchQuery: String = "" {
         didSet {
             if searchQuery != oldValue {
-                if isSearching { isEditMode = false }
+                isEditMode = false
                 recomputeSearchResults()
             }
         }

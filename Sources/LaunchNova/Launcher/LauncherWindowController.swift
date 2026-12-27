@@ -336,6 +336,12 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
             }
         }
 
+        interaction.interruptPress()
+        if keyCode == 53, viewModel.isEditMode {
+            viewModel.isEditMode = false
+            return nil
+        }
+
         if viewModel.openFolderID != nil {
             if keyCode == 53 {
                 viewModel.closeOpenFolder()
@@ -359,10 +365,6 @@ final class LauncherWindowController: NSObject, NSWindowDelegate {
         if keyCode == 53 {
             if !viewModel.searchQuery.isEmpty {
                 viewModel.searchQuery = ""
-                return nil
-            }
-            if viewModel.isEditMode {
-                viewModel.isEditMode = false
                 return nil
             }
             hide(restorePreviousApp: true)

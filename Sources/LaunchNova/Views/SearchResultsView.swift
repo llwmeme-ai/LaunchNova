@@ -49,7 +49,8 @@ struct SearchResultsView: View {
                                         viewModel.hoveredItemID = nil
                                     }
                                 }
-                                .onTapGesture { viewModel.launchApp(app) }
+                                .onTapGesture { interaction.activateTile(app) }
+                                .modifier(EditableAppTile(app: app, interaction: interaction))
                                 .overlay { ItemMenuOverlay(item: .app(app.id), interaction: interaction) }
                                 .frame(height: max(metrics.cellHeight, metrics.effectiveIconSize + metrics.labelHeightEstimate + 32))
                                 .id(index)

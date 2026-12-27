@@ -61,7 +61,8 @@ final class InteractionController {
     var currentMetrics: GridMetrics = GridMetrics(containerSize: CGSize(width: 1440, height: 900), rows: 5, columns: 7)
 
     // 按下追踪状态
-    private static let clickTolerance: CGFloat = 8
+    static let clickTolerance: CGFloat = 8
+    static let editHoldDuration = 0.5
     private var mouseDownPoint: CGPoint?
     private var mouseDownItem: LayoutItem?
     private var mouseDownModifiers: NSEvent.ModifierFlags = []
@@ -114,6 +115,45 @@ final class InteractionController {
         }
     }
 
+    // SwiftUI 单元格自行命中，面板只跟踪按下的生命周期，不抢占滚动和拖动手势。
+    private var primaryButtonDown = false
+    private var suppressTileActivation = false
+
+    func beginPrimaryPress(modifiers: NSEvent.ModifierFlags) {
+        primaryButtonDown = true
+        suppressTileActivation = !modifiers.isDisjoint(with: [.command, .control])
+    }
+
+    func endPrimaryPress() {
+        primaryButtonDown = false
+    }
+
+    /// 滚动使指针下的应用发生变化。取消待定点击和长按，但不打断已经开始的拖动。
+    func interruptPress() {
+        if primaryButtonDown { suppressTileActivation = true }
+        guard mouseDownPoint != nil, !didStartDrag, !didStartMarquee else { return }
+        resetPointerInteraction()
+    }
+
+    func recognizeTileHold() {
+        guard primaryButtonDown, !suppressTileActivation, !didStartDrag,
+              viewModel.dialog == nil, !viewModel.isEditMode else { return }
+        suppressTileActivation = true
+        enterEditMode()
+    }
+
+    func activateTile(_ app: AppRecord) {
+        guard !suppressTileActivation, !didStartDrag else { return }
+        viewModel.launchApp(app)
+    }
+
+    private func enterEditMode() {
+        withAnimation(DesignSystem.Motion.quick) {
+            viewModel.isEditMode = true
+        }
+        viewModel.pressedItemID = nil
+    }
+
     // MARK: - 鼠标按下
 
     func handleMouseDown(at point: CGPoint, modifiers: NSEvent.ModifierFlags) {
@@ -142,12 +182,9 @@ final class InteractionController {
                 }
                 // 原地长按 0.5 秒进入抖动编辑模式
                 longPressTask = Task { @MainActor [weak self] in
-                    try? await Task.sleep(for: .milliseconds(500))
+                    try? await Task.sleep(for: .seconds(Self.editHoldDuration))
                     guard let self, !Task.isCancelled, !self.didStartDrag, self.mouseDownItem?.id == item.id else { return }
-                    withAnimation(DesignSystem.Motion.quick) {
-                        self.viewModel.isEditMode = true
-                    }
-                    self.viewModel.pressedItemID = nil
+                    self.enterEditMode()
                 }
             }
         } else {
@@ -163,6 +200,7 @@ final class InteractionController {
     func beginScrollableAppDrag(appID: String, from start: CGPoint, at point: CGPoint) {
         guard viewModel.preferences.displayMode != .fullScreenPaged, !didStartDrag,
               !viewModel.isSearching, viewModel.openFolderID == nil else { return }
+        suppressTileActivation = true
         mouseDownPoint = start
         mouseDownItem = .app(appID)
         mouseDownModifiers = []
@@ -361,6 +399,7 @@ final class InteractionController {
         guard !didStartDrag, viewModel.openFolderID == folderID, !viewModel.isSearching,
               let index = visibleIDs.firstIndex(of: appID),
               viewModel.library.layout.folder(withID: folderID)?.appIDs.contains(appID) == true else { return }
+        suppressTileActivation = true
         guard viewModel.preferences.sortMode == .custom else {
             viewModel.showToast(L("launcher.drag_only_custom"))
             return
@@ -429,6 +468,7 @@ final class InteractionController {
 
     /// Esc、窗口失焦或异常中断时放弃拖拽预览，不污染磁盘布局和撤销历史。
     func cancelPointerInteraction() {
+        endPrimaryPress()
         let sourcePage = viewModel.dragSession?.sourcePage
         resetPointerInteraction()
         if let sourcePage { viewModel.goToPage(sourcePage) }

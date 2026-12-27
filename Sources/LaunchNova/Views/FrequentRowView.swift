@@ -4,7 +4,8 @@ import LaunchNovaCore
 /// 可选的常用应用横条：以克制单层玻璃胶囊形式呈现在搜索栏下方
 struct FrequentRowView: View {
     let apps: [AppRecord]
-    let viewModel: LauncherViewModel
+    let interaction: InteractionController
+    private var viewModel: LauncherViewModel { interaction.viewModel }
     let isSnapshotMode: Bool
 
     var body: some View {
@@ -17,7 +18,7 @@ struct FrequentRowView: View {
 
                 ForEach(apps, id: \.id) { app in
                     Button {
-                        viewModel.launchApp(app)
+                        interaction.activateTile(app)
                     } label: {
                         FrequentMiniTile(
                             app: app,
@@ -28,6 +29,7 @@ struct FrequentRowView: View {
                         )
                     }
                     .buttonStyle(.plain)
+                    .modifier(EditableAppTile(app: app, interaction: interaction, compact: true))
                     .help(viewModel.library.layout.displayName(for: app))
                 }
             }

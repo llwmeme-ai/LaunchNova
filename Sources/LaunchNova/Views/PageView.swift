@@ -109,9 +109,36 @@ struct EditBadgeRects: PreferenceKey {
     }
 }
 
+/// 除分页网格外，应用单元格共用原位长按。角标留在手势外层，点击不会触发底下的应用。
+struct EditableAppTile: ViewModifier {
+    let app: AppRecord
+    let interaction: InteractionController
+    var compact = false
+    var lifted = false
+
+    func body(content: Content) -> some View {
+        let model = interaction.viewModel
+        let editing = model.isEditMode && !model.isSnapshotMode && !lifted
+        content
+            .simultaneousGesture(
+                LongPressGesture(minimumDuration: InteractionController.editHoldDuration,
+                                 maximumDistance: InteractionController.clickTolerance)
+                    .onEnded { _ in interaction.recognizeTileHold() },
+                isEnabled: !model.isSnapshotMode && !model.isEditMode
+            )
+            .editJiggle(active: editing, seed: app.id)
+            .overlay(alignment: .topLeading) {
+                if editing {
+                    EditAppBadge(app: app, viewModel: model, compact: compact)
+                }
+            }
+    }
+}
+
 struct EditAppBadge: View {
     let app: AppRecord
     let viewModel: LauncherViewModel
+    var compact = false
 
     var body: some View {
         Button {
@@ -128,21 +155,22 @@ struct EditAppBadge: View {
             }
         } label: {
             Image(systemName: app.isSystemApp ? "minus" : "xmark")
-                .font(.system(size: 10, weight: .bold))
+                .font(.system(size: compact ? 8 : 10, weight: .bold))
                 .foregroundStyle(.white)
-                .frame(width: 22, height: 22)
+                .frame(width: compact ? 16 : 22, height: compact ? 16 : 22)
                 .background(Circle().fill(Color.black.opacity(0.62)))
                 .overlay(Circle().strokeBorder(Color.white.opacity(0.35), lineWidth: 1))
         }
         .buttonStyle(.plain)
         .help(app.isSystemApp ? L("context.hide") : L("context.uninstall"))
         .background {
-            if viewModel.preferences.displayMode == .fullScreenPaged {
+            if !compact, viewModel.preferences.displayMode == .fullScreenPaged,
+               !viewModel.isSearching, viewModel.openFolderID == nil {
                 GeometryReader { geo in
                     Color.clear.preference(key: EditBadgeRects.self, value: [geo.frame(in: .named("launcherRoot"))])
                 }
             }
         }
-        .offset(x: 4, y: 2)
+        .offset(x: compact ? -3 : 4, y: compact ? -3 : 2)
     }
 }

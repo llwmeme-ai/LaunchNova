@@ -167,7 +167,6 @@ struct SearchBarView: View {
             }
             Button(L("context.edit_mode")) {
                 withAnimation(DesignSystem.Motion.quick) {
-                    viewModel.searchQuery = ""
                     viewModel.isEditMode.toggle()
                 }
             }
