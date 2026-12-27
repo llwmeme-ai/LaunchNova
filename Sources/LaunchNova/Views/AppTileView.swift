@@ -143,6 +143,8 @@ struct AppTileView: View {
         }
         .padding(.vertical, iconSize < 48 ? 1 : 8)
         .padding(.horizontal, 6)
+        // 仅合并图标、标签与运行点，原生菜单、辅助功能与点击区域留在外层。
+        .drawingGroup()
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)

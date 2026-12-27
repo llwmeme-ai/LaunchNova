@@ -11,6 +11,14 @@
 "common.redo" = "重做";
 "common.scroll_down" = "向下滚动";
 
+/* 应用更新 */
+"updates.about" = "免费、无广告、无遥测的 macOS 启动台。";
+"updates.title" = "软件更新";
+"updates.last_check" = "上次检查";
+"updates.check" = "检查更新…";
+"updates.automatic" = "自动检查更新";
+"updates.install" = "自动下载并安装更新";
+
 /* 菜单栏 */
 "menu.open" = "打开 LaunchNova";
 "menu.more" = "更多";

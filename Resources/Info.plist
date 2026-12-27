@@ -26,9 +26,33 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.3</string>
+    <string>1.0.4</string>
     <key>CFBundleVersion</key>
-    <string>4</string>
+    <string>5</string>
+    <key>SUFeedURL</key>
+    <string>https://github.com/llwmeme-ai/LaunchNova/releases/latest/download/appcast-arm64.xml</string>
+    <key>LaunchNovaIntelFeedURL</key>
+    <string>https://github.com/llwmeme-ai/LaunchNova/releases/latest/download/appcast-x86_64.xml</string>
+    <key>SUPublicEDKey</key>
+    <string>Bu2S3OoBo/CwDJ2IsLDEfeVMGd21hma5Y+MLqD/y7i0=</string>
+    <key>SUEnableAutomaticChecks</key>
+    <true/>
+    <key>SUScheduledCheckInterval</key>
+    <integer>86400</integer>
+    <key>SUAutomaticallyUpdate</key>
+    <false/>
+    <key>SUEnableSystemProfiling</key>
+    <false/>
+    <key>SUVerifyUpdateBeforeExtraction</key>
+    <true/>
+    <key>SURequireSignedFeed</key>
+    <true/>
+    <key>SURequireFeedBundleIdentifier</key>
+    <true/>
+    <key>SUSignedFeedFailureExpirationInterval</key>
+    <integer>0</integer>
+    <key>SUAllowsPackageUpdates</key>
+    <false/>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.productivity</string>
     <key>LSMinimumSystemVersion</key>

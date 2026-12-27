@@ -11,6 +11,14 @@
 "common.redo" = "Redo";
 "common.scroll_down" = "Scroll down";
 
+/* 应用更新 */
+"updates.about" = "A free macOS launcher without ads or telemetry.";
+"updates.title" = "Software Update";
+"updates.last_check" = "Last checked";
+"updates.check" = "Check for Updates…";
+"updates.automatic" = "Automatically check for updates";
+"updates.install" = "Automatically download and install updates";
+
 /* Menu Bar */
 "menu.open" = "Open LaunchNova";
 "menu.more" = "More";

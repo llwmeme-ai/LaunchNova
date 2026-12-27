@@ -99,6 +99,26 @@ cp -R "Resources/en.lproj" "$APP_DIR/Contents/Resources/"
 cp -R "Resources/zh-Hans.lproj" "$APP_DIR/Contents/Resources/"
 printf 'APPL????' > "$APP_DIR/Contents/PkgInfo"
 
+# SwiftPM 为本地调试添加的绝对框架目录不应留在分发包中。
+EXECUTABLE="$APP_DIR/Contents/MacOS/$APP_NAME"
+while IFS= read -r path; do
+    case "$path" in
+        /*/.build/*) install_name_tool -delete_rpath "$path" "$EXECUTABLE" ;;
+    esac
+done < <(otool -l "$EXECUTABLE" | awk '/cmd LC_RPATH/{getline; getline; sub(/^ *path /,""); sub(/ \(offset [0-9]+\)$/,""); print}' | sort -u)
+
+# 保留框架内的符号链接，从内到外签名，保留下载服务自己的权限。
+FRAMEWORK="$APP_DIR/Contents/Frameworks/Sparkle.framework"
+SPARKLE="$FRAMEWORK/Versions/B"
+mkdir -p "$APP_DIR/Contents/Frameworks"
+ditto "$BIN_DIR/Sparkle.framework" "$FRAMEWORK"
+cp .build/artifacts/*/Sparkle/LICENSE "$APP_DIR/Contents/Resources/Sparkle-LICENSE.txt"
+codesign --force --options runtime --sign "$IDENTITY" "$SPARKLE/XPCServices/Installer.xpc"
+codesign --force --options runtime --preserve-metadata=entitlements --sign "$IDENTITY" "$SPARKLE/XPCServices/Downloader.xpc"
+codesign --force --options runtime --sign "$IDENTITY" "$SPARKLE/Autoupdate"
+codesign --force --options runtime --sign "$IDENTITY" "$SPARKLE/Updater.app"
+codesign --force --options runtime --sign "$IDENTITY" "$FRAMEWORK"
+
 echo "==> 使用证书签名：${IDENTITY}"
 codesign --force --options runtime \
     --entitlements "Resources/LaunchNova.entitlements" \
@@ -106,7 +126,7 @@ codesign --force --options runtime \
     "$APP_DIR"
 
 echo "==> 校验代码签名与架构..."
-codesign --verify --strict --verbose=2 "$APP_DIR"
+codesign --verify --deep --strict "$APP_DIR"
 lipo -archs "$APP_DIR/Contents/MacOS/${APP_NAME}"
 
 if [ "$INSTALL" -eq 1 ]; then

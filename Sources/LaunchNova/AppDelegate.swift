@@ -85,6 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         applySystemUISettings()
         triggers.applyAll()
+        ApplicationUpdater.shared.start()
 
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -183,11 +184,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: L("menu.reorganize"), action: #selector(openReorganize), keyEquivalent: "")
         menu.addItem(withTitle: L("menu.import_export"), action: #selector(openDataSettings), keyEquivalent: "")
         menu.addItem(withTitle: L("menu.settings"), action: #selector(openSettings), keyEquivalent: ",")
+        let checkItem = menu.addItem(withTitle: L("updates.check"), action: #selector(checkForUpdates), keyEquivalent: "")
         menu.addItem(.separator())
         menu.addItem(withTitle: L("menu.quit"), action: #selector(quitApp), keyEquivalent: "q")
         for mi in menu.items {
             mi.target = self
         }
+        menu.autoenablesItems = false
+        checkItem.isEnabled = ApplicationUpdater.shared.canCheck
         item.menu = menu
         item.button?.performClick(nil)
         item.menu = nil
@@ -212,6 +216,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func openSettings() {
         launcherController?.hide()
         settingsController?.show(initialTab: nil)
+    }
+
+    @objc private func checkForUpdates() {
+        launcherController?.hide()
+        ApplicationUpdater.shared.check()
     }
 
     @objc func openDataSettings() {

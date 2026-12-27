@@ -233,4 +233,70 @@ extension LauncherRegressionTests {
             XCTAssertEqual(metrics.slot(at: center)?.index, index)
         }
     }
+
+    func testPageWindowReusesNeighboursAtBothEnds() {
+        XCTAssertEqual(PageWindow.indices(current: 0, count: 0), 0...0)
+        for count in 1...24 {
+            for current in 0..<count {
+                let range = PageWindow.indices(current: current, count: count)
+                XCTAssertEqual(range.count, min(count, 3))
+                XCTAssertTrue(range.allSatisfy { (0..<count).contains($0) })
+                for page in max(0, current - 1)...min(count - 1, current + 1) {
+                    XCTAssertTrue(range.contains(page))
+                }
+            }
+        }
+        XCTAssertEqual(PageWindow.indices(current: 0, count: 5), PageWindow.indices(current: 1, count: 5))
+        XCTAssertEqual(PageWindow.indices(current: 4, count: 5), PageWindow.indices(current: 3, count: 5))
+    }
+
+    @MainActor
+    func testPanelStartsAtClickedIconWithAnyAnchor() async {
+        let size = CGSize(width: 1728, height: 1117)
+        let center = CGPoint(x: size.width / 2, y: size.height / 2)
+        for anchor in [CGPoint.zero, CGPoint(x: 0.5, y: 0.5), CGPoint(x: 0, y: 1)] {
+            let ax = size.width * anchor.x
+            let ay = size.height * anchor.y
+            for origin in [nil, CGPoint(x: 241, y: 196), CGPoint(x: 1490, y: 830)] {
+                let t = FolderAnimationHost.collapsedTransform(size: size, origin: origin, anchor: anchor)
+                let result = CGPoint(x: center.x - ax, y: center.y - ay).applying(t)
+                XCTAssertEqual(result.x + ax, (origin ?? center).x, accuracy: 0.001)
+                XCTAssertEqual(result.y + ay, (origin ?? center).y, accuracy: 0.001)
+                XCTAssertEqual(t.a, 0.18)
+                XCTAssertEqual(t.d, 0.18)
+            }
+        }
+    }
+
+    @MainActor
+    func testPrepareOnlyCurrentFolderAndCancelWithoutOpening() async throws {
+        let model = try makeModel(count: 4)
+        let apps = model.library.allApps
+        let folder = Folder(name: "应用", appIDs: [apps[0].id, apps[1].id])
+        let item = LayoutItem.folder(folder)
+        model.applyLayoutChange(Layout(pages: [[item, .app(apps[2].id)], [.app(apps[3].id)]]))
+        let controller = InteractionController(viewModel: model)
+        let point = controller.currentMetrics.iconCenter(forIndex: 0)
+        controller.handleMouseDown(at: point, modifiers: [])
+        XCTAssertNil(model.openFolderID)
+        XCTAssertEqual(model.folderForPresentation, folder.id)
+        controller.cancelPointerInteraction()
+        XCTAssertNil(model.folderForPresentation)
+        controller.handleMouseDown(at: point, modifiers: [])
+        model.isEditMode = true
+        XCTAssertNil(model.folderForPresentation)
+        model.isEditMode = false
+        controller.handleMouseUp(at: point, modifiers: [])
+        XCTAssertEqual(model.openFolderID, folder.id)
+        XCTAssertTrue(model.isFolderExpanded)
+        XCTAssertEqual(model.folderForPresentation, folder.id)
+        model.dismissOpenFolderImmediately()
+        XCTAssertNil(model.folderForPresentation)
+        model.pressedItemID = item.id
+        model.goToPage(1)
+        XCTAssertNil(model.folderForPresentation)
+        model.goToPage(0)
+        model.preferences.displayMode = .window
+        XCTAssertNil(model.folderForPresentation)
+    }
 }

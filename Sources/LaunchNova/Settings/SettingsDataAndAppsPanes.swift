@@ -330,6 +330,8 @@ struct SettingsPermissionsPane: View {
 
 // MARK: - 8. 关于分页
 struct SettingsAboutPane: View {
+    @ObservedObject private var updates = ApplicationUpdater.shared
+
     private var versionString: String {
         (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "开发版"
     }
@@ -346,13 +348,41 @@ struct SettingsAboutPane: View {
             Text("版本 \(versionString)（macOS 26+ 原生版）")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-            Text("免费、零依赖、无遥测的 macOS 启动台应用。\n支持 Liquid Glass、拼音与首字母搜索、多级撤销、智能分类与一键迁移。")
+            Text(L("updates.about"))
                 .multilineTextAlignment(.center)
                 .font(.body)
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 40)
-            Spacer()
+            Form {
+                Section {
+                    HStack {
+                        if let lastCheck = updates.lastCheck {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(L("updates.last_check"))
+                                Text(lastCheck, format: .dateTime.year().month().day().hour().minute())
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        } else {
+                            Text(L("updates.title"))
+                        }
+                        Spacer()
+                        Button(L("updates.check")) { updates.check() }
+                            .disabled(!updates.canCheck)
+                    }
+                    Toggle(L("updates.automatic"), isOn: Binding(
+                        get: { updates.checksAutomatically }, set: updates.setAutomaticChecks
+                    ))
+                    Toggle(L("updates.install"), isOn: Binding(
+                        get: { updates.checksAutomatically && updates.installsAutomatically },
+                        set: updates.setAutomaticInstallation
+                    ))
+                    .disabled(!updates.checksAutomatically)
+                }
+            }
+            .formStyle(.grouped)
+            .frame(maxWidth: 480)
         }
-        .padding(.top, 48)
+        .padding(.top, 36)
     }
 }

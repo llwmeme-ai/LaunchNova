@@ -1,6 +1,11 @@
 import SwiftUI
 import LaunchNovaCore
 
+/// 每个打开的文件夹独占一份坐标。普通滚动只记下位置，开始拖动时读取最新值。
+final class FolderScrollOffset {
+    var y: CGFloat = 0
+}
+
 /// 展开的文件夹通透玻璃面板：
 /// - 从被点击文件夹的精确屏幕中心发散展开到屏幕中央，关闭时原路聚拢飞回原位
 /// - 中性磨砂材质透出背后的壁纸，按可见应用行数收紧面板
@@ -12,8 +17,7 @@ struct OpenFolderView: View {
     let containerSize: CGSize
 
     @FocusState private var isTitleFocused: Bool
-    @State private var scrollPosition = ScrollPosition(edge: .top)
-    @State private var scrollOffset: CGFloat = 0
+    @State private var scrollOffset = FolderScrollOffset()
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     private var visibleApps: [AppRecord] {
@@ -73,11 +77,6 @@ struct OpenFolderView: View {
         let liftedID = drag?.folder?.id == folder.id ? drag?.folder?.appID : nil
         let direction = metrics.scrollDirection(at: liftedID == nil ? nil : drag?.currentPoint)
 
-        // 计算从被点击文件夹中心到屏幕中心的起点偏移量
-        let origin = viewModel.openFolderOrigin ?? CGPoint(x: containerSize.width / 2, y: containerSize.height / 2)
-        let collapsedOffsetX = origin.x - containerSize.width / 2
-        let collapsedOffsetY = origin.y - containerSize.height / 2
-        let expanded = viewModel.isFolderExpanded
         let panelShape = RoundedRectangle(cornerRadius: DesignSystem.Radius.panel, style: .continuous)
 
         ZStack {
@@ -118,26 +117,16 @@ struct OpenFolderView: View {
                     }
                     .animation(DesignSystem.Motion.scaled(DesignSystem.Motion.quick, speed: viewModel.preferences.animationSpeed),
                                value: visibleIDs)
+                    .geometryGroup()
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, FolderPanelMetrics.gridInset)
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                .scrollPosition($scrollPosition)
+                .modifier(FolderScrollControl(direction: direction, folderID: folder.id,
+                                              metrics: metrics, offset: scrollOffset, viewModel: viewModel))
                 .onScrollGeometryChange(for: CGFloat.self) { $0.visibleRect.minY } action: { _, y in
-                    scrollOffset = y
+                    scrollOffset.y = y
                     interaction.folderDidScroll(folder.id, to: y)
-                }
-                .task(id: direction) {
-                    guard direction != 0 else { return }
-                    // 短暂经过边缘时仍可直接拖出，停住才向上下滚动。
-                    try? await Task.sleep(for: .milliseconds(280))
-                    while !Task.isCancelled, viewModel.dragSession?.folder?.inside == true,
-                          viewModel.openFolderID == folder.id {
-                        let next = min(metrics.maxScroll, max(0, scrollOffset + CGFloat(direction) * 5))
-                        guard abs(next - scrollOffset) > 0.1 else { return }
-                        scrollPosition.scrollTo(y: next)
-                        try? await Task.sleep(for: .milliseconds(16))
-                    }
                 }
                 .frame(height: metrics.viewportHeight)
                 .modifier(VerticalScrollHint(footerHeight: metrics.footerHeight))
@@ -176,30 +165,10 @@ struct OpenFolderView: View {
                     folderTitle.offset(y: -56)
                 }
             }
-            // 从被点击文件夹图标精确位置发散放大到中央，关闭时原路缩回
-            .scaleEffect(expanded ? 1.0 : 0.18)
-            .offset(
-                x: expanded ? 0 : collapsedOffsetX,
-                y: expanded ? 0 : collapsedOffsetY
-            )
-            .opacity(expanded ? 1.0 : 0.0)
-            .animation(
-                DesignSystem.Motion.scaled(
-                    expanded
-                        ? .spring(response: 0.30, dampingFraction: 0.86)
-                        : .spring(response: 0.23, dampingFraction: 0.90),
-                    speed: viewModel.preferences.animationSpeed
-                ),
-                value: expanded
-            )
         }
         .frame(width: containerSize.width, height: containerSize.height)
-        .onAppear {
-            // 下一帧触发从文件夹原位发散展开的弹簧过渡
-            DispatchQueue.main.async {
-                viewModel.expandFolderIfCurrent(folder.id)
-            }
-        }
+        .coordinateSpace(name: "launcherRoot")
+        .environment(\.colorScheme, .dark)
     }
 }
 
@@ -209,7 +178,7 @@ private struct FolderInnerAppCell: View {
     let folder: Folder
     let metrics: FolderPanelMetrics
     let visibleIDs: [String]
-    let scrollOffset: CGFloat
+    let scrollOffset: FolderScrollOffset
     let liftOffset: CGSize?
     let viewModel: LauncherViewModel
     let interaction: InteractionController
@@ -256,7 +225,7 @@ private struct FolderInnerAppCell: View {
                     dragStarted = true
                     interaction.beginFolderDrag(appID: app.id, folderID: folder.id, from: value.startLocation,
                                                 at: value.location, metrics: metrics, visibleIDs: visibleIDs,
-                                                scrollOffset: scrollOffset)
+                                                scrollOffset: scrollOffset.y)
                 }
                 .onEnded { _ in dragStarted = false }
         )
@@ -289,5 +258,32 @@ private struct FolderInnerAppCell: View {
                 viewModel.applyLayoutChange(updated)
             }
         }
+    }
+}
+
+/// 将滚动位置的双向绑定留在滚动容器，普通滚动不重新生成应用数组和网格参数。
+private struct FolderScrollControl: ViewModifier {
+    let direction: Int
+    let folderID: UUID
+    let metrics: FolderPanelMetrics
+    let offset: FolderScrollOffset
+    let viewModel: LauncherViewModel
+    @State private var scrollPosition = ScrollPosition(edge: .top)
+
+    func body(content: Content) -> some View {
+        content
+            .scrollPosition($scrollPosition)
+            .task(id: direction) {
+                guard direction != 0 else { return }
+                // 短暂经过边缘时仍可直接拖出，停住才向上下滚动。
+                try? await Task.sleep(for: .milliseconds(280))
+                while !Task.isCancelled, viewModel.dragSession?.folder?.inside == true,
+                      viewModel.openFolderID == folderID {
+                    let next = min(metrics.maxScroll, max(0, offset.y + CGFloat(direction) * 5))
+                    guard abs(next - offset.y) > 0.1 else { return }
+                    scrollPosition.scrollTo(y: next)
+                    try? await Task.sleep(for: .milliseconds(16))
+                }
+            }
     }
 }

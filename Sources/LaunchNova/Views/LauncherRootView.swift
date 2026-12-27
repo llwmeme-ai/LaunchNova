@@ -109,7 +109,7 @@ struct LauncherRootView: View {
                                 .padding(.top, topInset)
                                 .padding(.bottom, bottomInset)
                         } else {
-                            pagedContent(metrics: metrics, width: size.width, isSnapshot: isSnapshot)
+                            PagedGrid(viewModel: viewModel, metrics: metrics, isSnapshot: isSnapshot)
                         }
 
                         // 顶部搜索栏 + 可选常用应用条
@@ -154,6 +154,8 @@ struct LauncherRootView: View {
                         }
                     }
                     .environment(\.darkTileLabels, viewModel.wallpaper?.needsDarkLabels(dimAmount: viewModel.preferences.dimAmount) == true)
+                    .geometryGroup()
+                    .compositingGroup()
                     .opacity(hideMainGridForFolder ? 0.0 : 1.0)
                     .allowsHitTesting(!isFolderOpen)
                     .accessibilityHidden(isFolderOpen)
@@ -188,17 +190,7 @@ struct LauncherRootView: View {
                         MarqueeView(marquee: marquee)
                     }
 
-                    // 展开的文件夹大面板
-                    if let folderID = viewModel.openFolderID,
-                       let folder = viewModel.displayedFolder(withID: folderID) {
-                        OpenFolderView(
-                            folder: folder,
-                            viewModel: viewModel,
-                            interaction: interaction,
-                            containerSize: size
-                        )
-                        .id(folderID)
-                    }
+                    FolderOverlay(viewModel: viewModel, interaction: interaction, size: size)
 
                     // 拖拽跟手浮层（置于最顶层）
                     if let drag = viewModel.dragSession {
@@ -302,34 +294,6 @@ struct LauncherRootView: View {
         }
     }
 
-    /// 仅渲染 currentPage-1 ... currentPage+1 三页，保证高帧率与低内存占用
-    @ViewBuilder
-    private func pagedContent(metrics: GridMetrics, width: CGFloat, isSnapshot: Bool) -> some View {
-        let pages = viewModel.displayPages
-        let total = pages.count
-        let current = min(max(0, viewModel.currentPage), max(0, total - 1))
-        let lower = max(0, current - 1)
-        let upper = min(max(0, total - 1), current + 1)
-
-        ZStack(alignment: .topLeading) {
-            ForEach(lower...upper, id: \.self) { pageIdx in
-                let offsetX = CGFloat(pageIdx - current) * width + viewModel.pageDragOffset
-                PageView(
-                    items: pages.indices.contains(pageIdx) ? pages[pageIdx] : [],
-                    metrics: metrics,
-                    viewModel: viewModel,
-                    isSnapshotMode: isSnapshot
-                )
-                .accessibilityHidden(pageIdx != current)
-                .offset(x: offsetX)
-            }
-        }
-        .animation(
-            isSnapshot ? nil : DesignSystem.Motion.scaled(DesignSystem.Motion.standard, speed: viewModel.preferences.animationSpeed),
-            value: viewModel.currentPage
-        )
-    }
-
     /// 全屏滚动模式 & 现代窗口模式的垂直滚动网格（悬停状态完全局部化，零全局 Diff）
     @ViewBuilder
     private func scrollableGridContent(metrics: GridMetrics, isSnapshot: Bool) -> some View {
@@ -382,6 +346,7 @@ struct LauncherRootView: View {
             }
             .padding(.horizontal, inset)
             .padding(.vertical, 12)
+            .geometryGroup()
         }
 
         if isSnapshot {
@@ -517,5 +482,52 @@ private struct ScrollableFolderCell: View {
         .overlay {
             if !isSnapshot { ItemMenuOverlay(item: .folder(folder), interaction: interaction) }
         }
+    }
+}
+
+/// 跟手位移只由分页容器读取，不让每个图标订阅触控板的连续变化。
+private struct PagedGrid: View {
+    let viewModel: LauncherViewModel
+    let metrics: GridMetrics
+    let isSnapshot: Bool
+
+    var body: some View {
+        let pages = viewModel.displayPages
+        let total = pages.count
+        let current = min(max(0, viewModel.currentPage), max(0, total - 1))
+        let range = PageWindow.indices(current: current, count: total)
+
+        // 间距为零，保留每个文件夹独立的连续圆角与玻璃边缘。
+        GlassEffectContainer(spacing: 0) {
+            ZStack(alignment: .topLeading) {
+                ForEach(range, id: \.self) { pageIdx in
+                    let offsetX = CGFloat(pageIdx - current) * metrics.containerSize.width
+                    PageView(
+                        items: pages.indices.contains(pageIdx) ? pages[pageIdx] : [],
+                        metrics: metrics,
+                        viewModel: viewModel,
+                        isSnapshotMode: isSnapshot
+                    )
+                    .geometryGroup()
+                    .accessibilityHidden(pageIdx != current)
+                    .offset(x: offsetX)
+                }
+            }
+        }
+        .geometryGroup()
+        .offset(x: viewModel.pageDragOffset)
+        .animation(
+            isSnapshot ? nil : DesignSystem.Motion.scaled(DesignSystem.Motion.standard, speed: viewModel.preferences.animationSpeed),
+            value: viewModel.currentPage
+        )
+    }
+}
+
+/// 在首尾两页之间来回滑动也复用同一组页面，避免刚松手就创建一整页新图标。
+enum PageWindow {
+    static func indices(current: Int, count: Int) -> ClosedRange<Int> {
+        let last = max(0, count - 1)
+        let start = min(max(0, current - 1), max(0, last - 2))
+        return start...min(last, start + 2)
     }
 }

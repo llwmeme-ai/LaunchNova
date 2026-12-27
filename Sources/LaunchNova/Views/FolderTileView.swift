@@ -55,15 +55,12 @@ struct FolderTileView: View {
         return 1.0
     }
 
-    private var previewApps: [AppRecord] {
-        folder.appIDs.prefix(9).compactMap { appsByID[$0] }
-    }
-
     private var tileWidth: CGFloat {
         maxLabelWidth
     }
 
     var body: some View {
+        let previewApps = folder.appIDs.prefix(9).compactMap { appsByID[$0] }
         let corner = DesignSystem.Radius.icon(iconSize)
         let innerPad = iconSize * 0.115
         let miniSpacing = iconSize * 0.045
@@ -95,6 +92,7 @@ struct FolderTileView: View {
                     }
                 }
                 .padding(innerPad)
+                .drawingGroup()
             }
             .frame(width: iconSize, height: iconSize)
             .novaGlass(
@@ -121,6 +119,7 @@ struct FolderTileView: View {
             if showLabel {
                 Text(folder.name)
                     .novaTileLabel(size: labelFontSize)
+                    .drawingGroup()
                     .frame(maxWidth: tileWidth)
             }
 

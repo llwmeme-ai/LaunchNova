@@ -74,6 +74,16 @@ final class LauncherViewModel {
     }
     var dialog: Dialog?
     private(set) var openFolderID: UUID? = nil
+    /// 预备面板不参与编辑、搜索与拖拽，也不改动打开状态。
+    var folderForPresentation: UUID? {
+        if let openFolderID { return openFolderID }
+        guard let pressedItemID, !isSearching, !isEditMode, dragSession == nil,
+              preferences.displayMode == .fullScreenPaged else { return nil }
+        let pages = displayPages
+        guard pages.indices.contains(currentPage) else { return nil }
+        return pages[currentPage].first { $0.id == pressedItemID }?.folderValue?.id
+    }
+
     private var folderTitleDraft: String?
     /// 被点击文件夹图标的精确屏幕中心（用于锚点发散展开与原路缩回）
     var openFolderOrigin: CGPoint? = nil
@@ -338,9 +348,11 @@ final class LauncherViewModel {
         folderCloseTask?.cancel()
         folderCloseTask = nil
         folderTitleDraft = nil
+        // 分页点击在按下期间已经请求准备面板，松手时可以直接启动合成。
+        let prepared = openFolderID == nil && folderForPresentation == folderID
         openFolderOrigin = origin
         openFolderID = folderID
-        isFolderExpanded = false
+        isFolderExpanded = prepared
     }
 
     func expandFolderIfCurrent(_ folderID: UUID) {

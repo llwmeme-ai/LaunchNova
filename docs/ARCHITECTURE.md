@@ -2,7 +2,7 @@
 
 ## 一、模块分层
 
-LaunchNova 采用零第三方依赖的双 Target 原生 Swift 架构：
+LaunchNova 分为独立的 Swift 核心库与 macOS 应用，只有应用目标依赖 Sparkle。
 
 1. **`LaunchNovaCore`（纯逻辑库，全量可单元测试）**
    - `Models/`：`AppRecord`、`AppCustomization`、`Folder`、`LayoutItem`、`Layout` 与全部设置枚举（`DisplayMode`、`SortMode`、`FolderPlacement`、`BackgroundStyle`、`TargetScreen`、`HotCorner`、`IdleReturnDelay`、`PrefKey`）。
@@ -65,3 +65,24 @@ LaunchNova 采用零第三方依赖的双 Target 原生 Swift 架构：
 - 文件夹和外观设置共用 `VerticalScrollHint`，只在下方是否仍有内容发生变化时更新状态。两处提示均放在滚动区域下方，不覆盖图标或选项。
 - 搜索栏与鼠标事件穿透区域共用尺寸。排序与更多菜单使用按钮样式保留 38 点的点击高度。进入文件夹时隐藏背景网格的辅助功能元素，返回时恢复空搜索框焦点。
 - 布局快照保留原有 ISO 时间并新增可选的高精度时间和唯一文件名。旧快照仍可加载。离屏渲染只在内存中对账布局，不写回布局或导入 Spotlight 统计。
+
+## 六、文件夹动画与滚动
+
+- 分页模式在按下文件夹图标时预排首屏。松手前不接收面板事件，也不暴露辅助功能元素。取消、拖动或进入编辑模式时撤销预备状态。其他入口在视图挂载后启动动画。
+- `FolderAnimationHost` 在独立宿主视图外层合成缩放、位移和透明度，按屏幕刷新率请求动画帧率。面板从图标中心以 18% 比例展开，按原有弹簧参数和用户速度设置收起。动画结束后释放临时绘制缓存。
+- 主网格按图标合并绘制，分页容器统一跟随输入位移，最多保留相邻三页。文件夹滚动位置由滚动容器维护，拖动开始和边缘自动滚动时读取最新偏移。
+
+## 七、应用内更新与发布
+
+应用在正常启动时创建一个 `ApplicationUpdater`，菜单栏和「设置 → 关于」共用同一个 Sparkle 会话。未打包的程序、测试进程和离屏快照不启动更新。Sparkle 管理检查时间、检查开关、自动安装及安装前的退出流程，应用退出时仍按原流程保存布局和统计。
+
+Apple 芯片进程使用 `SUFeedURL`，Intel 进程通过委托使用 `LaunchNovaIntelFeedURL`。两个地址分别指向 GitHub 最新正式发布下的 `appcast-arm64.xml` 和 `appcast-x86_64.xml`。清单内的 DMG 地址固定到版本标签。系统版本要求与应用一致，更新比较使用递增的构建号。
+
+### 发布步骤
+
+1. 同步递增 `Resources/Info.plist` 中的版本号、构建号，并在 README 的相应版本标题下用列表记录更新内容。运行 `swift test`。
+2. 用同一份干净源码分别运行 `./scripts/build-app.sh --arch arm64 --dmg` 和 `./scripts/build-app.sh --arch x86_64 --dmg`。分发包使用相同的签名身份。脚本从内到外签名更新服务、框架和应用，打包时保留框架符号链接及许可文件。
+3. 运行 `./scripts/make-appcasts.py`。脚本校验镜像、应用签名、架构和版本，再通过 Sparkle 工具签名安装包和更新清单。签名后修改安装包或 XML 必须重新运行脚本。
+4. 在与版本匹配的 GitHub Release 草稿中上传两个 DMG 及两个 XML。核对四个文件后再发布为最新正式版。通过两个最新清单地址回读签名，检查各架构下载地址。只发布 DMG 会导致已有版本无法检查更新。
+
+升级链依赖 `SUPublicEDKey` 对应的 EdDSA 私钥。发布机在登录钥匙串中使用账号 `com.llw.LaunchNova`。私钥不进仓库、安装包、日志或 Release。迁移发布机前按 [Sparkle 签名文档](https://sparkle-project.org/documentation/) 安全备份和迁移同一密钥。应用要求清单签名、应用标识匹配及解包前验签，禁用签名失败过期回退。请勿为已有发布链重新生成密钥。独立分发的派生版本应改用自己的标识、更新源和密钥。
