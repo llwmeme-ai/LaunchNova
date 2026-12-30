@@ -2,7 +2,7 @@
 
 一款原生、免费、克制精致的 macOS 启动台应用（支持 macOS 26+ Liquid Glass），旨在找回并全面升级经典 Launchpad 的桌面启动体验。
 
-[下载 LaunchNova v1.0.6](https://github.com/llwmeme-ai/LaunchNova/releases/tag/v1.0.6) · [查看更新内容](#v106)
+[下载 LaunchNova v1.0.7](https://github.com/llwmeme-ai/LaunchNova/releases/tag/v1.0.7) · [查看更新内容](#v107)
 
 ## 核心亮点
 
@@ -35,6 +35,9 @@ swift test
 
 # 只检查文件夹拖出、取消、撤销与标题隔离
 swift test --filter FolderInteractionTests
+
+# 检查分步安装、历史缓存恢复、非标准资源和自定义图标
+swift test --filter IconProviderTests
 
 # 检查更新源、安全配置与未打包运行时的行为
 swift test --filter ApplicationUpdaterTests
@@ -79,6 +82,14 @@ v1.0.3 及更早版本需要手动升级一次。退出 LaunchNova，下载对�
 - **为什么我开启手势后没反应？** 请在「设置 → 权限」中授予“辅助功能”权限（支持将界面中的 `LaunchNova.app` 图标直接拖入系统设置列表），授权后无需重启应用，约 1–2 秒内自动生效。
 
 ## 开发里程碑记录
+
+### v1.0.7
+
+**新安装的应用图标会自动刷新**
+
+- 修复应用还在复制时，启动台可能一直显示灰色网格或空白图标的问题。安装完成后会自动重试获取图标。
+- 升级后会自动重新读取应用图标，恢复旧版本误存的占位图，无需重装应用或手动清缓存。
+- 主网格、搜索结果、文件夹和常用栏同步刷新。自定义图标、应用名称、文件夹和排列顺序保持不变。
 
 ### v1.0.6
 

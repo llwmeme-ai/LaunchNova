@@ -48,11 +48,11 @@ final class AppLibrary {
         observeWorkspaceNotifications()
     }
 
-    /// 初次启动异步加载全部应用，后台预热图标缓存，并启动目录实时监听
+    /// 先开始监听，避免在首次扫描和使用统计初始化期间错过安装完成事件。
     func bootstrap() async {
+        restartDirectoryWatcher()
         await rescanApps(seedSpotlight: true)
         iconProvider.prewarm(apps: allApps, customizations: layout.customizations)
-        restartDirectoryWatcher()
     }
 
     /// 同步快速加载（仅供 `--render-snapshot` 离屏渲染模式使用）
@@ -67,6 +67,7 @@ final class AppLibrary {
     func rescanApps(seedSpotlight: Bool = false) async {
         let customDirs = preferences.customScanPaths
         let scanned = await AppScanner.scanAsync(customDirectories: customDirs)
+        guard !Task.isCancelled else { return }
         let hadPersisted = !layout.allReferencedAppIDs().isEmpty
         applyScannedApps(scanned, markNewAsBadge: hadPersisted)
 

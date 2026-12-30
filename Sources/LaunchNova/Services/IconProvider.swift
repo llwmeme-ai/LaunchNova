@@ -1,6 +1,7 @@
 import AppKit
 import CryptoKit
 import LaunchNovaCore
+import UniformTypeIdentifiers
 
 /// 应用图标异步预渲染与二级缓存（内存 NSCache + 磁盘 PNG 缓存，优先自定义图标）
 final class IconProvider: @unchecked Sendable {
@@ -8,10 +9,18 @@ final class IconProvider: @unchecked Sendable {
     private let customIconsDirectory: URL
     private let memoryCache = NSCache<NSString, NSImage>()
     private let queue = DispatchQueue(label: "com.llw.LaunchNova.IconProvider", qos: .userInitiated, attributes: .concurrent)
+    private let writeQueue: DispatchQueue
+    private let systemIcon: (String) -> NSImage
 
-    init(persistence: PersistenceStore) {
+    init(
+        persistence: PersistenceStore,
+        writeQueue: DispatchQueue = DispatchQueue(label: "com.llw.LaunchNova.IconWriter", qos: .utility),
+        systemIcon: @escaping (String) -> NSImage = { NSWorkspace.shared.icon(forFile: $0) }
+    ) {
         self.cacheDirectory = persistence.iconCacheDirectory
         self.customIconsDirectory = persistence.customIconsDirectory
+        self.writeQueue = writeQueue
+        self.systemIcon = systemIcon
         memoryCache.countLimit = 400
     }
 
@@ -21,64 +30,109 @@ final class IconProvider: @unchecked Sendable {
         requested <= 96 ? 64 : 256
     }
 
-    /// 优先从内存缓存快速返回图标；未命中时返回 nil 并可配合 async 接口加载
+    /// 视图任务和内存缓存共用同一标识。旧请求完成时只能写入旧版本的键。
+    func requestID(for app: AppRecord, customIconFile: String?, pixelSize: Int) -> String {
+        let revision = app.iconSource?.revision ?? app.version ?? ""
+        return "v2|\(app.path)|\(revision)|\(customIconFile ?? "")|\(Self.quantizedPixelSize(for: pixelSize))"
+    }
+
     func cachedIcon(for app: AppRecord, customIconFile: String?, pixelSize: Int) -> NSImage? {
-        let stdSize = Self.quantizedPixelSize(for: pixelSize)
-        let key = cacheKey(path: app.path, customIconFile: customIconFile, pixelSize: stdSize)
+        let key = requestID(for: app, customIconFile: customIconFile, pixelSize: pixelSize)
         return memoryCache.object(forKey: key as NSString)
     }
 
     /// 同步获取或渲染图标（供离屏快照或快速兜底使用）
     func loadIconSync(for app: AppRecord, customIconFile: String?, pixelSize: Int = 256) -> NSImage {
+        resolve(app, customIconFile: customIconFile, pixelSize: pixelSize).image
+    }
+
+    private typealias IconResult = (image: NSImage, temporary: Bool)
+
+    private func resolve(
+        _ app: AppRecord, customIconFile: String?, pixelSize: Int, retry: Bool = false
+    ) -> IconResult {
         let stdSize = Self.quantizedPixelSize(for: pixelSize)
-        let key = cacheKey(path: app.path, customIconFile: customIconFile, pixelSize: stdSize)
+        let key = requestID(for: app, customIconFile: customIconFile, pixelSize: stdSize)
         if let hit = memoryCache.object(forKey: key as NSString) {
-            return hit
+            return (hit, false)
         }
 
-        // 1. 优先自定义图标
+        // 优先自定义图标
         if let customFile = customIconFile, PersistenceStore.isValidIconName(customFile) {
             let url = customIconsDirectory.appendingPathComponent(customFile)
             if let img = NSImage(contentsOf: url) {
-                let rendered = renderSquareImage(from: img, pixelSize: stdSize)
+                let rendered = Self.renderSquareImage(from: img, pixelSize: stdSize)
                 memoryCache.setObject(rendered, forKey: key as NSString)
-                return rendered
+                return (rendered, false)
             }
         }
 
-        // 2. 尝试读取磁盘缓存
-        let diskURL = diskCacheURL(for: app.path, pixelSize: stdSize)
+        // 首次发现不完整的包时先等复制完成。非标准资源路径也可能有可用的访达图标，
+        // 重试时允许显示，但不将尚未确认完整的结果写入缓存。
+        guard app.iconSource?.isReady != false else {
+            if retry, app.iconSource?.iconFile != nil {
+                let image = Self.renderSquareImage(from: systemIcon(app.path), pixelSize: stdSize)
+                if !Self.isPlaceholder(image, pixelSize: stdSize) { return (image, false) }
+            }
+            return (Self.references(for: stdSize)[0], true)
+        }
+
+        // v1.0.6 及以前的 PNG 可能是占位图。使用新键按需重建，保留自定义图标目录。
+        let diskURL = cacheDirectory.appendingPathComponent(sha1Hex(key) + ".png")
         if FileManager.default.fileExists(atPath: diskURL.path),
            let diskImg = NSImage(contentsOf: diskURL) {
             diskImg.size = NSSize(width: CGFloat(stdSize) / 2.0, height: CGFloat(stdSize) / 2.0)
             memoryCache.setObject(diskImg, forKey: key as NSString)
-            return diskImg
+            return (diskImg, false)
         }
 
-        // 3. 从系统读取应用图标并渲染到目标像素尺寸
-        let rawIcon = NSWorkspace.shared.icon(forFile: app.path)
-        let rendered = renderSquareImage(from: rawIcon, pixelSize: stdSize)
-        memoryCache.setObject(rendered, forKey: key as NSString)
+        // 系统图标服务有时会比文件复制晚就绪。优先保留访达的外观，只在占位时读包内图标。
+        let system = Self.renderSquareImage(from: systemIcon(app.path), pixelSize: stdSize)
+        let rendered: NSImage
+        if Self.isPlaceholder(system, pixelSize: stdSize) {
+            guard let fallback = bundledIcon(for: app, pixelSize: stdSize),
+                  !Self.isPlaceholder(fallback, pixelSize: stdSize) else { return (system, true) }
+            rendered = fallback
+        } else {
+            rendered = system
+        }
 
-        // 异步落盘缓存，不阻塞调用方
-        queue.async(flags: .barrier) {
+        memoryCache.setObject(rendered, forKey: key as NSString)
+        // 升级后会批量生成 PNG，写入不应阻塞正在显示的图标请求。
+        writeQueue.async {
             self.writePNG(rendered, to: diskURL)
         }
-
-        return rendered
+        return (rendered, false)
     }
 
-    /// 异步加载图标
-    func loadIcon(for app: AppRecord, customIconFile: String?, pixelSize: Int = 256) async -> NSImage {
-        let stdSize = Self.quantizedPixelSize(for: pixelSize)
-        if let cached = cachedIcon(for: app, customIconFile: customIconFile, pixelSize: stdSize) {
-            return cached
+    /// 只对仍在显示的临时图标重试。即便错过文件系统事件，也会重新检查这一个应用。
+    @MainActor
+    func loadIcon(
+        for app: AppRecord, customIconFile: String?, pixelSize: Int,
+        retryDelays: [Duration] = [.seconds(1), .seconds(3), .seconds(8), .seconds(20)],
+        display: (NSImage) -> Void
+    ) async {
+        if let cached = cachedIcon(for: app, customIconFile: customIconFile, pixelSize: pixelSize) {
+            if !Task.isCancelled { display(cached) }
+            return
         }
-        return await withCheckedContinuation { continuation in
-            queue.async {
-                let img = self.loadIconSync(for: app, customIconFile: customIconFile, pixelSize: stdSize)
-                continuation.resume(returning: img)
+        for attempt in 0...retryDelays.count {
+            if attempt > 0 {
+                do { try await Task.sleep(for: retryDelays[attempt - 1]) } catch { return }
             }
+            guard !Task.isCancelled else { return }
+            let result: IconResult = await withCheckedContinuation { continuation in
+                queue.async {
+                    let current = attempt == 0 ? app :
+                        AppScanner.parseAppBundle(at: URL(fileURLWithPath: app.path)) ?? app
+                    let result = self.resolve(current, customIconFile: customIconFile,
+                                              pixelSize: pixelSize, retry: attempt > 0)
+                    continuation.resume(returning: result)
+                }
+            }
+            guard !Task.isCancelled else { return }
+            if attempt == 0 || !result.temporary { display(result.image) }
+            if !result.temporary { return }
         }
     }
 
@@ -102,7 +156,7 @@ final class IconProvider: @unchecked Sendable {
         guard let image = NSImage(contentsOf: sourceURL) else {
             throw NSError(domain: "LaunchNova.IconProvider", code: 1, userInfo: [NSLocalizedDescriptionKey: "无法读取所选图片文件"])
         }
-        let rendered = renderSquareImage(from: image, pixelSize: 512)
+        let rendered = Self.renderSquareImage(from: image, pixelSize: 512)
         let hash = sha1Hex(appID + "-\(Date().timeIntervalSince1970)")
         let fileName = "\(hash).png"
         let dest = customIconsDirectory.appendingPathComponent(fileName)
@@ -114,18 +168,54 @@ final class IconProvider: @unchecked Sendable {
 
     // MARK: - 内部渲染与缓存工具
 
-    private func cacheKey(path: String, customIconFile: String?, pixelSize: Int) -> String {
-        "\(path)|\(customIconFile ?? "")|\(pixelSize)"
+    private func bundledIcon(for app: AppRecord, pixelSize: Int) -> NSImage? {
+        guard let name = app.iconSource?.iconFile, PersistenceStore.isValidIconName(name),
+              name.lowercased().hasSuffix(".icns") else { return nil }
+        let root = URL(fileURLWithPath: app.path).resolvingSymlinksInPath()
+        let file = root.appendingPathComponent("Contents/Resources/\(name)").resolvingSymlinksInPath()
+        guard file.path.hasPrefix(root.path + "/"), let image = NSImage(contentsOf: file) else { return nil }
+        return Self.renderSquareImage(from: image, pixelSize: pixelSize)
     }
 
-    private func diskCacheURL(for path: String, pixelSize: Int) -> URL {
-        let attrs = try? FileManager.default.attributesOfItem(atPath: path)
-        let mtime = (attrs?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
-        let hash = sha1Hex("\(path)|\(Int(mtime))|\(pixelSize)")
-        return cacheDirectory.appendingPathComponent("\(hash).png")
+    // 使用当前系统提供的通用图标作为参照，不依赖固定系统版本、颜色或 PNG 编码。
+    private static let placeholders: (mini: [NSImage], large: [NSImage]) = {
+        let workspace = NSWorkspace.shared
+        var images = [workspace.icon(for: .applicationBundle), workspace.icon(for: .application)]
+        // 旧版在 Info.plist 写入前还可能读到带斜杠的通用图。
+        // 每个进程仅采样一次空包，精确匹配，保留带有应用自身图案的系统状态标记。
+        let fm = FileManager.default
+        let empty = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".app", isDirectory: true)
+        if (try? fm.createDirectory(at: empty, withIntermediateDirectories: false)) != nil {
+            defer { try? fm.removeItem(at: empty) }
+            images.append(workspace.icon(forFile: empty.path))
+            return renderReferences(images)
+        }
+        return renderReferences(images)
+    }()
+
+    private static func renderReferences(_ images: [NSImage]) -> (mini: [NSImage], large: [NSImage]) {
+        (images.map { renderSquareImage(from: $0, pixelSize: 64) },
+         images.map { renderSquareImage(from: $0, pixelSize: 256) })
     }
 
-    private func renderSquareImage(from source: NSImage, pixelSize: Int) -> NSImage {
+    private static func references(for size: Int) -> [NSImage] {
+        size == 64 ? placeholders.mini : placeholders.large
+    }
+
+    private static func isPlaceholder(_ image: NSImage, pixelSize: Int) -> Bool {
+        guard let rep = image.representations.first as? NSBitmapImageRep,
+              let pixels = rep.bitmapData else { return true }
+        let count = rep.bytesPerRow * rep.pixelsHigh
+        for reference in references(for: pixelSize) {
+            guard let sample = reference.representations.first as? NSBitmapImageRep,
+                  sample.bytesPerRow * sample.pixelsHigh == count, let bytes = sample.bitmapData else { continue }
+            if memcmp(pixels, bytes, count) == 0 { return true }
+        }
+        // 资源尚未解码完成时，绘制也可能得到全透明的位图。
+        return !stride(from: 3, to: count, by: 4).contains { pixels[$0] != 0 }
+    }
+
+    private static func renderSquareImage(from source: NSImage, pixelSize: Int) -> NSImage {
         let px = max(32, pixelSize)
         guard let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil,

@@ -157,10 +157,11 @@ private struct MiniFolderAppIcon: View {
     let isSnapshotMode: Bool
     let iconProvider: IconProvider
 
-    @State private var image: NSImage?
-
     var body: some View {
-        Group {
+        AppIconView(
+            app: app, customIconFile: customIconFile, pixelSize: 64,
+            isSnapshotMode: isSnapshotMode, provider: iconProvider
+        ) { resolvedImage in
             if let img = resolvedImage {
                 Image(nsImage: img)
                     .resizable()
@@ -178,23 +179,5 @@ private struct MiniFolderAppIcon: View {
             }
         }
         .frame(width: size, height: size)
-        .task(id: "\(app.id)|mini|\(customIconFile ?? "")") {
-            guard !isSnapshotMode else { return }
-            if let cached = iconProvider.cachedIcon(for: app, customIconFile: customIconFile, pixelSize: 64) {
-                image = cached
-            } else {
-                image = nil
-                let loaded = await iconProvider.loadIcon(for: app, customIconFile: customIconFile, pixelSize: 64)
-                if !Task.isCancelled { image = loaded }
-            }
-        }
-    }
-
-    private var resolvedImage: NSImage? {
-        if let image { return image }
-        if isSnapshotMode {
-            return iconProvider.loadIconSync(for: app, customIconFile: customIconFile, pixelSize: 64)
-        }
-        return iconProvider.cachedIcon(for: app, customIconFile: customIconFile, pixelSize: 64)
     }
 }

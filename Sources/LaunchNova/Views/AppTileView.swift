@@ -58,7 +58,6 @@ struct AppTileView: View {
     }
 
     @Environment(\.darkTileLabels) private var darkLabels
-    @State private var loadedImage: NSImage?
 
     private var scaleFactor: CGFloat {
         if isPressed { return DesignSystem.Metrics.pressedScale }
@@ -72,7 +71,10 @@ struct AppTileView: View {
 
     var body: some View {
         VStack(spacing: iconSize < 48 ? 2 : DesignSystem.Spacing.iconToLabel) {
-            ZStack {
+            AppIconView(
+                app: app, customIconFile: customIconFile, pixelSize: 256,
+                isSnapshotMode: isSnapshotMode, provider: iconProvider
+            ) { resolvedImage in
                 if let img = resolvedImage {
                     let baseImage = Image(nsImage: img)
                         .resizable()
@@ -160,25 +162,5 @@ struct AppTileView: View {
                     )
             }
         }
-        .task(id: "\(app.id)|\(customIconFile ?? "")") {
-            guard !isSnapshotMode else { return }
-            if iconProvider.cachedIcon(for: app, customIconFile: customIconFile, pixelSize: 256) != nil {
-                return
-            }
-            loadedImage = nil
-            let loaded = await iconProvider.loadIcon(for: app, customIconFile: customIconFile, pixelSize: 256)
-            if !Task.isCancelled { loadedImage = loaded }
-        }
-    }
-
-    private var resolvedImage: NSImage? {
-        if let cached = iconProvider.cachedIcon(for: app, customIconFile: customIconFile, pixelSize: 256) {
-            return cached
-        }
-        if let loadedImage { return loadedImage }
-        if isSnapshotMode {
-            return iconProvider.loadIconSync(for: app, customIconFile: customIconFile, pixelSize: 256)
-        }
-        return nil
     }
 }

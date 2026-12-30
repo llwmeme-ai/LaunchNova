@@ -11,6 +11,8 @@ public struct AppRecord: Codable, Identifiable, Hashable, Sendable {
     public var version: String?
     public var dateAdded: Date?
     public var isSystemApp: Bool
+    /// 扫描时采集的图标来源。路径仍是布局、文件夹和使用记录的稳定标识。
+    public internal(set) var iconSource: AppIconSource?
 
     public init(
         id: String? = nil,

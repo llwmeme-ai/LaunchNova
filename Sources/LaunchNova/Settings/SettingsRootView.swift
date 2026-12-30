@@ -341,11 +341,17 @@ struct SettingsRootView: View {
                 .background((Color(hex: folder.colorHex) ?? .blue).opacity(0.85),
                             in: RoundedRectangle(cornerRadius: size * 0.24))
         case .app(let id):
-            if let app = viewModel.library.appsByID[id],
-               let image = viewModel.library.iconProvider.cachedIcon(
-                for: app, customIconFile: viewModel.library.layout.customizations[id]?.customIconFile, pixelSize: 256
-               ) {
-                Image(nsImage: image).resizable().interpolation(.high)
+            if let app = viewModel.library.appsByID[id] {
+                AppIconView(
+                    app: app, customIconFile: viewModel.library.layout.customizations[id]?.customIconFile,
+                    pixelSize: 256, isSnapshotMode: false, provider: viewModel.library.iconProvider
+                ) { image in
+                    if let image {
+                        Image(nsImage: image).resizable().interpolation(.high)
+                    } else {
+                        RoundedRectangle(cornerRadius: size * 0.24).fill(Color.white.opacity(0.55))
+                    }
+                }
             } else {
                 RoundedRectangle(cornerRadius: size * 0.24).fill(Color.white.opacity(0.55))
             }

@@ -47,20 +47,24 @@ private struct FrequentMiniTile: View {
     let isSnapshotMode: Bool
     let iconProvider: IconProvider
 
-    @State private var image: NSImage?
     @State private var hovered = false
 
     var body: some View {
         HStack(spacing: 8) {
-            if let img = resolvedImage {
-                Image(nsImage: img)
-                    .resizable()
-                    .interpolation(.high)
-                    .aspectRatio(contentMode: .fit)
-                    .frame(width: 28, height: 28)
-                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-            } else {
-                Color.clear.frame(width: 28, height: 28)
+            AppIconView(
+                app: app, customIconFile: customIconFile, pixelSize: 64,
+                isSnapshotMode: isSnapshotMode, provider: iconProvider
+            ) { resolvedImage in
+                if let img = resolvedImage {
+                    Image(nsImage: img)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: 28, height: 28)
+                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                } else {
+                    Color.clear.frame(width: 28, height: 28)
+                }
             }
             Text(displayName)
                 .font(.system(size: 12, weight: .medium))
@@ -77,19 +81,5 @@ private struct FrequentMiniTile: View {
         .scaleEffect(hovered ? 1.03 : 1.0)
         .animation(isSnapshotMode ? nil : DesignSystem.Motion.quick, value: hovered)
         .onHover { hovered = $0 }
-        .task(id: "\(app.id)|freq|\(customIconFile ?? "")") {
-            guard !isSnapshotMode else { return }
-            image = nil
-            let loaded = await iconProvider.loadIcon(for: app, customIconFile: customIconFile, pixelSize: 64)
-            if !Task.isCancelled { image = loaded }
-        }
-    }
-
-    private var resolvedImage: NSImage? {
-        if let image { return image }
-        if isSnapshotMode {
-            return iconProvider.loadIconSync(for: app, customIconFile: customIconFile, pixelSize: 64)
-        }
-        return iconProvider.cachedIcon(for: app, customIconFile: customIconFile, pixelSize: 64)
     }
 }

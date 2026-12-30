@@ -155,7 +155,7 @@ public enum AppScanner {
         let resourceValues = try? url.resourceValues(forKeys: [.addedToDirectoryDateKey, .creationDateKey])
         let dateAdded = resourceValues?.addedToDirectoryDate ?? resourceValues?.creationDate
 
-        return AppRecord(
+        var record = AppRecord(
             id: resolvedPath,
             bundleID: bundleID,
             path: resolvedPath,
@@ -166,5 +166,7 @@ public enum AppScanner {
             dateAdded: dateAdded,
             isSystemApp: resolvedPath.hasPrefix("/System/")
         )
+        record.iconSource = AppIconSource(bundle: url, info: plist, fm: fm)
+        return record
     }
 }
