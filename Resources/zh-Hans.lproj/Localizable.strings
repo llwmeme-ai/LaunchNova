@@ -49,6 +49,7 @@
 "sort.category" = "分类";
 "sort.ascending" = "升序";
 "sort.descending" = "降序";
+"sort.auto_categorize_new_apps" = "新安装的应用自动归类";
 
 /* 文件夹位置 */
 "folder_placement.before" = "应用之前";

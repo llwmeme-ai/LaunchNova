@@ -127,6 +127,32 @@ final class LauncherRegressionTests: XCTestCase {
     }
 
     @MainActor
+    func testNewAppCategoryAfterPartialCopyAndRestart() async throws {
+        let model = try makeModel(count: 2)
+        let library = model.library
+        XCTAssertFalse(model.preferences.autoCategorizeNewApps)
+        model.preferences.autoCategorizeNewApps = true
+        let original = library.allApps
+        let bundle = library.persistence.baseDirectory.appendingPathComponent("DemoMusic.app")
+        let contents = bundle.appendingPathComponent("Contents")
+        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+        let partial = try XCTUnwrap(AppScanner.parseAppBundle(at: bundle))
+        library.applyScannedApps(original + [partial], markNewAsBadge: true)
+        XCTAssertFalse(library.layout.allReferencedAppIDs().contains(partial.id))
+        let info = ["CFBundleIdentifier": "test.DemoMusic", "LSApplicationCategoryType": "public.app-category.music"]
+        try PropertyListEncoder().encode(info).write(to: contents.appendingPathComponent("Info.plist"))
+        let ready = try XCTUnwrap(AppScanner.parseAppBundle(at: bundle))
+        library.applyScannedApps(original + [ready], markNewAsBadge: true)
+        let saved = try XCTUnwrap(library.persistence.loadLayout())
+        XCTAssertEqual(saved.pages.first?.last?.folderValue?.appIDs, [ready.id])
+        XCTAssertTrue(saved.isAppNew(ready.id))
+        library.applyScannedApps(original + [ready], markNewAsBadge: true)
+        XCTAssertEqual(library.layout.pages.first?.last?.folderValue?.id, saved.pages.first?.last?.folderValue?.id)
+        library.recordAppLaunch(ready)
+        XCTAssertFalse(library.layout.isAppNew(ready.id))
+    }
+
+    @MainActor
     func testBackupAppearanceAndLegacyDefaults() async throws {
         let prefs = try makeModel().preferences
         XCTAssertEqual(prefs.labelFontSize, 14)
@@ -134,7 +160,9 @@ final class LauncherRegressionTests: XCTestCase {
         prefs.animationSpeed = 1.6
         prefs.hideDockWhenActive = true
         prefs.avoidNotchArea = false
+        prefs.autoCategorizeNewApps = true
         let backup = LaunchNovaBackup(layout: Layout(), preferences: prefs.toBackupPreferences())
+        prefs.autoCategorizeNewApps = false
         let data = try BackupCodec.encode(backup)
         prefs.animationSpeed = 1
         prefs.hideDockWhenActive = false
@@ -142,6 +170,7 @@ final class LauncherRegressionTests: XCTestCase {
         prefs.applyBackupPreferences(try XCTUnwrap(BackupCodec.decode(data).preferences))
         XCTAssertEqual(prefs.labelFontSize, 17)
         XCTAssertEqual(prefs.animationSpeed, 1.6)
+        XCTAssertTrue(prefs.autoCategorizeNewApps)
         XCTAssertTrue(prefs.hideDockWhenActive)
         XCTAssertFalse(prefs.avoidNotchArea)
         let legacy = LaunchNovaBackup(layout: Layout(), preferences: BackupPreferences(labelFontSize: 13))
@@ -149,6 +178,7 @@ final class LauncherRegressionTests: XCTestCase {
         prefs.applyBackupPreferences(try XCTUnwrap(decoded.preferences))
         XCTAssertEqual(prefs.labelFontSize, 13)
         XCTAssertEqual(prefs.animationSpeed, 1.6)
+        XCTAssertTrue(prefs.autoCategorizeNewApps)
         XCTAssertTrue(prefs.hideDockWhenActive)
         XCTAssertFalse(prefs.avoidNotchArea)
     }

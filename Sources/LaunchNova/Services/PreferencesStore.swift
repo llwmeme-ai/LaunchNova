@@ -88,6 +88,9 @@ final class PreferencesStore {
     var sortInsideFolders: Bool {
         didSet { defaults.set(sortInsideFolders, forKey: PrefKey.sortInsideFolders.rawValue) }
     }
+    var autoCategorizeNewApps: Bool {
+        didSet { defaults.set(autoCategorizeNewApps, forKey: PrefKey.autoCategorizeNewApps.rawValue) }
+    }
     var targetScreen: TargetScreen {
         didSet { defaults.set(targetScreen.rawValue, forKey: PrefKey.targetScreen.rawValue) }
     }
@@ -200,6 +203,7 @@ final class PreferencesStore {
         let fpRaw = defaults.string(forKey: PrefKey.folderPlacement.rawValue)
         self.folderPlacement = fpRaw.flatMap(FolderPlacement.init(rawValue:)) ?? .beforeApps
         self.sortInsideFolders = defaults.object(forKey: PrefKey.sortInsideFolders.rawValue) as? Bool ?? true
+        self.autoCategorizeNewApps = defaults.bool(forKey: PrefKey.autoCategorizeNewApps.rawValue)
 
         let scrRaw = defaults.string(forKey: PrefKey.targetScreen.rawValue)
         self.targetScreen = scrRaw.flatMap(TargetScreen.init(rawValue:)) ?? .cursor
@@ -262,7 +266,8 @@ final class PreferencesStore {
             animationSpeed: animationSpeed,
             hideDockWhenActive: hideDockWhenActive,
             avoidNotchArea: avoidNotchArea,
-            folderHoverStyle: folderHoverStyle
+            folderHoverStyle: folderHoverStyle,
+            autoCategorizeNewApps: autoCategorizeNewApps
         )
     }
 
@@ -289,5 +294,6 @@ final class PreferencesStore {
         if let hide = backup.hideDockWhenActive { hideDockWhenActive = hide }
         if let avoid = backup.avoidNotchArea { avoidNotchArea = avoid }
         if let style = backup.folderHoverStyle { folderHoverStyle = style }
+        if let enabled = backup.autoCategorizeNewApps { autoCategorizeNewApps = enabled }
     }
 }

@@ -28,10 +28,18 @@ struct FolderTileView: View {
             )
 
             if library.preferences.showLabels {
-                Text(folder.name)
-                    .novaTileLabel(size: CGFloat(library.preferences.labelFontSize))
-                    .drawingGroup()
-                    .frame(maxWidth: maxLabelWidth ?? max(iconSize + 56, 152))
+                HStack(spacing: 4) {
+                    if folder.appIDs.contains(where: { library.layout.isAppNew($0) && !library.layout.isAppHidden($0) }) {
+                        Circle()
+                            .fill(DesignSystem.Palette.newBadgeDot)
+                            .frame(width: DesignSystem.Metrics.newBadgeDiameter,
+                                   height: DesignSystem.Metrics.newBadgeDiameter)
+                    }
+                    Text(folder.name)
+                        .novaTileLabel(size: CGFloat(library.preferences.labelFontSize))
+                }
+                .drawingGroup()
+                .frame(maxWidth: maxLabelWidth ?? max(iconSize + 56, 152))
             }
 
             // 与 AppTileView 对齐底部运行点占位高度

@@ -617,6 +617,11 @@ struct SettingsRootView: View {
             }
 
             Section("批量整理布局") {
+                Toggle(L("sort.auto_categorize_new_apps"), isOn: Binding(
+                    get: { viewModel.preferences.autoCategorizeNewApps },
+                    set: { viewModel.preferences.autoCategorizeNewApps = $0 }
+                ))
+
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("整理布局与一键智能分类")

@@ -7,6 +7,58 @@ final class LayoutEngineTests: XCTestCase {
         AppRecord(path: "/Applications/\(name).app", name: name)
     }
 
+    func testNewAppsReuseFoldersAndRespectManualMoves() throws {
+        let a = makeApp("A"), b = makeApp("B")
+        var c = makeApp("C"), d = makeApp("D")
+        c.category = "public.app-category.developer-tools"
+        d.category = c.category
+        let folder = Folder(name: "开发工具", appIDs: [b.id], colorHex: "#123456")
+        let original = Layout(pages: [[.folder(folder)], [.app(a.id)]])
+        let installed = [a, b, d, c]
+        let next = LayoutEngine.reconcile(original, installed: installed, capacity: 1, autoCategorizeNewApps: true)
+        let updated = try XCTUnwrap(next.folder(withID: folder.id))
+        XCTAssertEqual(updated.colorHex, folder.colorHex)
+        XCTAssertEqual(updated.appIDs, [b.id, c.id, d.id])
+        XCTAssertEqual(next.pages[1], [.app(a.id)])
+        XCTAssertTrue(next.isAppNew(c.id))
+        XCTAssertFalse(next.isAppNew(b.id))
+        var manual = next
+        manual.pages = [[.folder(folder)], [.app(a.id)], [.app(d.id)], [.app(c.id)]]
+        XCTAssertEqual(LayoutEngine.reconcile(manual, installed: installed, capacity: 1,
+                                              autoCategorizeNewApps: true).pages, manual.pages)
+    }
+
+    func testAutoCategoryDoesNotRegroupFirstScanAndSharesNewFolderAcrossOverflow() throws {
+        let a = makeApp("A")
+        var b = makeApp("B"), c = makeApp("C")
+        b.category = "public.app-category.music"
+        c.category = b.category
+        let all = [a, b, c]
+        let initial = LayoutEngine.reconcile(Layout(), installed: all, capacity: 3, autoCategorizeNewApps: true)
+        XCTAssertEqual(initial.pages, [[.app(a.id), .app(b.id), .app(c.id)]])
+        let base = Layout(pages: [[.app(a.id)]])
+        XCTAssertEqual(LayoutEngine.reconcile(base, installed: all, capacity: 3).pages, initial.pages)
+        let next = LayoutEngine.reconcile(base, installed: all, capacity: 1, autoCategorizeNewApps: true)
+        XCTAssertEqual(next.pages.count, 2)
+        let folder = try XCTUnwrap(next.pages.last?.first?.folderValue)
+        XCTAssertEqual(folder.name, "音乐")
+        XCTAssertEqual(folder.appIDs, [b.id, c.id])
+    }
+
+    func testAmbiguousHiddenAndMissingCategoriesStayLoose() {
+        let a = makeApp("A"), b = makeApp("B"), unknown = makeApp("New")
+        var c = makeApp("C")
+        c.category = "public.app-category.utilities"
+        let one = Folder(name: "实用工具", appIDs: [a.id])
+        let two = Folder(name: "实用工具", appIDs: [b.id])
+        let base = Layout(pages: [[.folder(one), .folder(two)]])
+        let next = LayoutEngine.reconcile(base, installed: [a,b,c,unknown], capacity: 8, autoCategorizeNewApps: true)
+        XCTAssertEqual(next.pages, [[.folder(one), .folder(two), .app(c.id), .app(unknown.id)]])
+        let hidden = Layout(pages: [[.app(b.id), .folder(one)]], customizations: [a.id: AppCustomization(isHidden: true)])
+        let result = LayoutEngine.reconcile(hidden, installed: [a,b,c], capacity: 8, autoCategorizeNewApps: true)
+        XCTAssertEqual(result.pages, [[.app(b.id), .folder(one), .app(c.id)]])
+    }
+
     // 1. 溢出级联到下一页
     func testNormalizeCascadesOverflowAcrossPages() {
         let items: [LayoutItem] = (1...7).map { .app("/Applications/A\($0).app") }

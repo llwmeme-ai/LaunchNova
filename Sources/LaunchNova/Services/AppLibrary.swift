@@ -145,14 +145,24 @@ final class AppLibrary {
     // MARK: - 内部实现
 
     func applyScannedApps(_ scanned: [AppRecord], markNewAsBadge: Bool, persist: Bool = true) {
-        allApps = scanned
-        appsByID = Dictionary(uniqueKeysWithValues: scanned.map { ($0.id, $0) })
+        let categorize = preferences.autoCategorizeNewApps && markNewAsBadge && persist
+        // 复制开始时目录可能先于 Info.plist 出现。等元数据就绪再把新路径加入布局。
+        if categorize {
+            let known = layout.allReferencedAppIDs()
+            allApps = scanned.filter {
+                known.contains($0.id) || $0.iconSource?.isReady != false || $0.bundleID != nil || $0.category != nil
+            }
+        } else {
+            allApps = scanned
+        }
+        appsByID = Dictionary(uniqueKeysWithValues: allApps.map { ($0.id, $0) })
 
         let reconciled = LayoutEngine.reconcile(
             layout,
-            installed: scanned,
+            installed: allApps,
             capacity: preferences.pageCapacity,
-            markNewAsBadge: markNewAsBadge
+            markNewAsBadge: markNewAsBadge,
+            autoCategorizeNewApps: categorize
         )
         if reconciled.pages != layout.pages || reconciled.customizations != layout.customizations {
             layout = reconciled

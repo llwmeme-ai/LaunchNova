@@ -405,13 +405,14 @@ public enum LayoutEngine {
 
     /// 与已安装应用列表对账：
     /// - 移除已卸载/不存在的应用（并清理空文件夹）
-    /// - 将新安装的应用追加到最后一页末尾（页满自动新开页）
+    /// - 新应用默认追加到末页，可在已有布局上按系统类别增量归类
     /// - 若非初次建库且 markNewAsBadge 为 true，给新应用打上 isNew 蓝点标记
     public static func reconcile(
         _ layout: Layout,
         installed: [AppRecord],
         capacity: Int,
         markNewAsBadge: Bool = true,
+        autoCategorizeNewApps: Bool = false,
         now: Date = Date()
     ) -> Layout {
         let cap = max(1, capacity)
@@ -444,31 +445,54 @@ public enum LayoutEngine {
             result.pages[p] = nextPage
         }
 
-        // 找出新应用并按本地化名称稳定排序后追加到末页
-        let remainingAfterPrune = result.allReferencedAppIDs()
+        // 只比较本轮新增的路径，避免重复扫描时把用户手动移出的应用再次归类。
         let newApps = installed
-            .filter { !remainingAfterPrune.contains($0.id) }
+            .filter { !existingIDs.contains($0.id) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
 
         if !newApps.isEmpty {
             if result.pages.isEmpty {
                 result.pages = [[]]
             }
+            let categorize = autoCategorizeNewApps && !wasEmpty
+            var targets: [String: [(page: Int, slot: Int)]] = [:]
+            if categorize {
+                for (page, items) in result.pages.enumerated() {
+                    for (slot, item) in items.enumerated() {
+                        guard case .folder(let folder) = item else { continue }
+                        targets[folder.name, default: []].append((page, slot))
+                    }
+                }
+            }
+            let lastPage = result.pages.count - 1
             for app in newApps {
-                let lastVisibleCount = result.pages[result.pages.count - 1].reduce(0) { acc, item in
-                    acc + (result.isItemHidden(item) ? 0 : 1)
-                }
-                if lastVisibleCount >= cap {
-                    result.pages.append([.app(app.id)])
-                } else {
-                    result.pages[result.pages.count - 1].append(.app(app.id))
-                }
-
                 if markNewAsBadge && !wasEmpty {
                     var custom = result.customizations[app.id] ?? AppCustomization(createdAt: now, updatedAt: now)
                     custom.isNew = true
                     custom.updatedAt = now
                     result.customizations[app.id] = custom
+                }
+
+                guard categorize, !result.isAppHidden(app.id) else {
+                    result.pages[lastPage].append(.app(app.id))
+                    continue
+                }
+                let name = CategoryMapper.chineseName(for: app.category, isSystemApp: app.isSystemApp, groupAppleApps: true)
+                let matches = targets[name] ?? []
+                if matches.count == 1, let target = matches.first,
+                   case .folder(var folder) = result.pages[target.page][target.slot],
+                   !result.isItemHidden(.folder(folder)) {
+                    folder.appIDs.append(app.id)
+                    folder.updatedAt = now
+                    result.pages[target.page][target.slot] = .folder(folder)
+                } else if matches.isEmpty && name != "其他" {
+                    // 同批次的同类应用共用新文件夹。最后统一分页，已有格位不动。
+                    let folder = Folder(name: name, appIDs: [app.id], createdAt: now, updatedAt: now)
+                    targets[name] = [(lastPage, result.pages[lastPage].count)]
+                    result.pages[lastPage].append(.folder(folder))
+                } else {
+                    // 不猜测重名目标，不让隐藏文件夹重新出现，也不主动新建“其他”。
+                    result.pages[lastPage].append(.app(app.id))
                 }
             }
         }

@@ -49,6 +49,7 @@
 "sort.category" = "Category";
 "sort.ascending" = "Ascending";
 "sort.descending" = "Descending";
+"sort.auto_categorize_new_apps" = "Automatically categorize new apps";
 
 /* Folder Placement */
 "folder_placement.before" = "Before Apps";
