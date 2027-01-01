@@ -10,7 +10,9 @@ struct FolderOverlay: View {
 
     var body: some View {
         if let id = viewModel.folderForPresentation,
-           let folder = viewModel.displayedFolder(withID: id) {
+           let folder = viewModel.preferences.sortMode == .custom
+                ? viewModel.library.layout.folder(withID: id)
+                : viewModel.displayedFolder(withID: id) {
             let open = viewModel.openFolderID == id
             FolderAnimationHost(folder: folder, viewModel: viewModel, interaction: interaction,
                                 containerSize: size, expanded: viewModel.isFolderExpanded)

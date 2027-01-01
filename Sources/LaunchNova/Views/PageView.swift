@@ -10,7 +10,8 @@ struct PageView: View {
     let isSnapshotMode: Bool
 
     var body: some View {
-        let draggedSet = Set(viewModel.dragSession?.itemIDs ?? [])
+        let drag = viewModel.dragSession
+        let draggedSet = Set(drag?.itemIDs ?? [])
         let dropTargetID = viewModel.dragSession?.dropFolderTargetID
 
         ZStack(alignment: .topLeading) {
@@ -20,6 +21,10 @@ struct PageView: View {
                 let center = metrics.center(forIndex: idx)
                 let isBeingDragged = draggedSet.contains(item.id)
                 let isDropTarget = (dropTargetID == item.id)
+                let lift = drag.flatMap { session -> CGSize? in
+                    guard isBeingDragged else { return nil }
+                    return CGSize(width: session.previewCenter.x - center.x, height: session.previewCenter.y - center.y)
+                }
 
                 let isAppItem = (item.appIDValue != nil)
                 tileView(for: item, isDropTarget: isDropTarget)
@@ -31,7 +36,6 @@ struct PageView: View {
                             viewModel.openFolder(folder.id, from: metrics.iconCenter(forIndex: idx))
                         }
                     }
-                    .opacity(isBeingDragged ? 0.22 : 1.0)
                     .editJiggle(active: isAppItem && viewModel.isEditMode && !isSnapshotMode && !isBeingDragged, seed: item.id)
                     .overlay(alignment: .topLeading) {
                         if viewModel.isEditMode && !isSnapshotMode && !isBeingDragged {
@@ -40,11 +44,11 @@ struct PageView: View {
                             }
                         }
                     }
+                    .modifier(ReorderMotion(index: idx, columns: metrics.columns,
+                                            step: CGSize(width: metrics.cellWidth, height: metrics.cellHeight),
+                                            lift: lift, speed: viewModel.preferences.animationSpeed,
+                                            dragging: drag != nil && !isSnapshotMode))
                     .position(x: center.x, y: center.y)
-                    .animation(
-                        isSnapshotMode ? nil : DesignSystem.Motion.scaled(DesignSystem.Motion.standard, speed: viewModel.preferences.animationSpeed),
-                        value: idx
-                    )
             }
         }
         .frame(width: metrics.containerSize.width, height: metrics.containerSize.height)
@@ -70,7 +74,7 @@ struct PageView: View {
                     labelFontSize: labelFontSize,
                     showLabel: showLabels,
                     isRunning: viewModel.library.isRunning(app),
-                    isNew: layout.isAppNew(appID),
+                    isNew: viewModel.library.showsNewBadge(appID),
                     isHovered: viewModel.hoveredItemID == item.id,
                     isPressed: viewModel.pressedItemID == item.id,
                     isSelected: viewModel.selectedItemIDs.contains(item.id),

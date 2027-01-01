@@ -118,21 +118,10 @@ struct AppTileView: View {
             .animation(isSnapshotMode ? nil : DesignSystem.Motion.quick, value: scaleFactor)
 
             if showLabel {
-                HStack(spacing: 4) {
-                    if isNew {
-                        Circle()
-                            .fill(DesignSystem.Palette.newBadgeDot)
-                            .frame(
-                                width: DesignSystem.Metrics.newBadgeDiameter,
-                                height: DesignSystem.Metrics.newBadgeDiameter
-                            )
-                    }
-                    Text(displayName)
-                        .novaTileLabel(size: labelFontSize)
-                }
-                .frame(maxWidth: tileWidth)
-                // 保留文字占用的高度，提起时只显示图标，抓取位置不会随标签消失而偏移。
-                .opacity(hideLabelDuringDrag ? 0 : 1)
+                AppNameLabel(name: displayName, size: labelFontSize, isNew: isNew)
+                    .frame(maxWidth: tileWidth)
+                    // 保留文字占用的高度，提起时只显示图标，抓取位置不会随标签消失而偏移。
+                    .opacity(hideLabelDuringDrag ? 0 : 1)
             }
 
             // 运行状态极克制小圆点（预留固定高度避免图标上下抖动）
@@ -162,5 +151,26 @@ struct AppTileView: View {
                     )
             }
         }
+    }
+}
+
+/// 应用和文件夹共用蓝点过渡，文字随标记淡出平滑回到居中位置。
+struct AppNameLabel: View {
+    let name: String
+    let size: CGFloat
+    let isNew: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if isNew {
+                Circle()
+                    .fill(DesignSystem.Palette.newBadgeDot)
+                    .frame(width: DesignSystem.Metrics.newBadgeDiameter, height: DesignSystem.Metrics.newBadgeDiameter)
+                    .transition(.opacity)
+            }
+            Text(name).novaTileLabel(size: size)
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: isNew)
     }
 }

@@ -99,6 +99,7 @@ public enum PrefKey: String, CaseIterable, Sendable {
     case sortDirection = "ln.sortDirection"
     case folderPlacement = "ln.folderPlacement"
     case sortInsideFolders = "ln.sortInsideFolders"
+    case showNewAppBadges = "ln.showNewAppBadges"
     case autoCategorizeNewApps = "ln.autoCategorizeNewApps"
     case targetScreen = "ln.targetScreen"
     case idleReturnDelay = "ln.idleReturnDelay"

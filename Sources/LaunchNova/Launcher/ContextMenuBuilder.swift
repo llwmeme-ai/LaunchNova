@@ -72,6 +72,11 @@ enum ContextMenuBuilder {
 
         menu.addItem(.separator())
 
+        if viewModel.library.showsNewBadge(appID) {
+            addItem(to: menu, title: L("context.clear_new_badge")) {
+                viewModel.library.clearNewBadges([appID])
+            }
+        }
         addFolderDestinations(to: menu, appID: appID, viewModel: viewModel)
         addItem(to: menu, title: L("context.rename")) {
             viewModel.dialog = .rename(.app(app.id), viewModel.library.layout.displayName(for: app))
@@ -181,6 +186,11 @@ enum ContextMenuBuilder {
         let colorParent = NSMenuItem(title: L("context.folder_color"), action: nil, keyEquivalent: "")
         colorParent.submenu = colorMenu
         menu.addItem(colorParent)
+        if folder.appIDs.contains(where: viewModel.library.showsNewBadge) {
+            addItem(to: menu, title: L("context.clear_folder_badges")) {
+                viewModel.library.clearFolderBadges(folder.id)
+            }
+        }
 
         menu.addItem(.separator())
 

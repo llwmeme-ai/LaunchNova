@@ -616,12 +616,20 @@ struct SettingsRootView: View {
                 }
             }
 
-            Section("批量整理布局") {
+            Section(L("sort.new_apps")) {
                 Toggle(L("sort.auto_categorize_new_apps"), isOn: Binding(
                     get: { viewModel.preferences.autoCategorizeNewApps },
                     set: { viewModel.preferences.autoCategorizeNewApps = $0 }
                 ))
+                Toggle(L("sort.show_new_badges"), isOn: Binding(
+                    get: { viewModel.preferences.showNewAppBadges },
+                    set: { viewModel.preferences.showNewAppBadges = $0 }
+                ))
+                Button(L("sort.clear_new_badges")) { viewModel.library.clearAllNewBadges() }
+                    .disabled(!viewModel.library.layout.customizations.values.contains(where: \.isNew))
+            }
 
+            Section("批量整理布局") {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("整理布局与一键智能分类")

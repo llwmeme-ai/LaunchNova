@@ -53,7 +53,7 @@ struct DragOverlayView: View {
                         maxLabelWidth: session.folder.map { $0.metrics.cellWidth - 12 },
                         labelFontSize: CGFloat(viewModel.preferences.labelFontSize),
                         showLabel: viewModel.preferences.showLabels,
-                        hideLabelDuringDrag: session.folder != nil,
+                        hideLabelDuringDrag: true,
                         isRunning: false,
                         isNew: false,
                         isHovered: false,

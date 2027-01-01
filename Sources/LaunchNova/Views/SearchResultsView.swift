@@ -45,10 +45,13 @@ struct SearchResultsView: View {
                                     let id = "search:\(app.id)"
                                     if hovering {
                                         viewModel.hoveredItemID = id
-                                    } else if viewModel.hoveredItemID == id {
-                                        viewModel.hoveredItemID = nil
+                                        interaction.trackBadgeHover(app.id, searching: true)
+                                    } else {
+                                        interaction.cancelBadgeHover(for: app.id)
+                                        if viewModel.hoveredItemID == id { viewModel.hoveredItemID = nil }
                                     }
                                 }
+                                .onDisappear { interaction.cancelBadgeHover(for: app.id) }
                                 .onTapGesture { interaction.activateTile(app) }
                                 .modifier(EditableAppTile(app: app, interaction: interaction))
                                 .overlay { ItemMenuOverlay(item: .app(app.id), interaction: interaction) }
@@ -83,7 +86,7 @@ struct SearchResultsView: View {
             labelFontSize: metrics.labelFontSize,
             showLabel: viewModel.preferences.showLabels,
             isRunning: viewModel.library.isRunning(app),
-            isNew: layout.isAppNew(app.id),
+            isNew: viewModel.library.showsNewBadge(app.id),
             isHovered: viewModel.hoveredItemID == "search:\(app.id)",
             isPressed: false,
             isSelected: false,

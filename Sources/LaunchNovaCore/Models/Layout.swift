@@ -29,6 +29,13 @@ public struct Layout: Codable, Hashable, Sendable {
         customizations[appID]?.isNew == true
     }
 
+    public func expiredBadgeIDs(at now: Date) -> [String] {
+        customizations.compactMap { id, custom in
+            guard let expiry = custom.newBadgeExpiresAt, expiry <= now else { return nil }
+            return id
+        }
+    }
+
     /// 判断某个布局条目是否应当被隐藏
     /// - 单个应用：按应用自身隐藏标记判断
     /// - 文件夹：仅当文件夹内所有应用都被隐藏（且非空）时隐藏

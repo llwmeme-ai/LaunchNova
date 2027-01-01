@@ -24,6 +24,7 @@ struct FolderPanelMetrics: Equatable {
     private var columnsInUse: Int { max(1, min(Self.columns, appCount)) }
     private var columnStride: CGFloat { cellWidth + Self.columnSpacing }
     private var rowStride: CGFloat { rowHeight + Self.rowSpacing }
+    var step: CGSize { CGSize(width: columnStride, height: rowStride) }
     private var gridTop: CGFloat { panelRect.minY + (isSingleRow ? 0 : Self.headerHeight) }
     private var firstColumnX: CGFloat { panelRect.midX - CGFloat(columnsInUse - 1) * columnStride / 2 }
     var maxScroll: CGFloat {
@@ -58,10 +59,7 @@ struct FolderPanelMetrics: Equatable {
         isSingleRow = appCount <= Self.columns
         self.iconSize = min(84, max(64, iconSize * 0.85))
 
-        // AppTileView 的上下内边距、运行圆点、图文间隔和单行文字。
-        let gap = DesignSystem.Spacing.iconToLabel
-        let labelHeight = showLabels ? ceil(labelSize * 1.4) + gap : 0
-        rowHeight = ceil(self.iconSize + 16 + DesignSystem.Metrics.runningDotDiameter + gap + labelHeight)
+        rowHeight = DesignSystem.Metrics.tileHeight(iconSize: self.iconSize, labelSize: labelSize, showLabels: showLabels)
         let rows = max(1, (appCount + Self.columns - 1) / Self.columns)
         let stride = rowHeight + Self.rowSpacing
         let insets = Self.headerHeight + 2 * Self.gridInset

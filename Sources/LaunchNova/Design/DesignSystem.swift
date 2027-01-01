@@ -88,6 +88,13 @@ enum DesignSystem {
 
     // MARK: - 尺寸常量
     enum Metrics {
+        /// 滚动网格与文件夹面板共用瓦片的上下内边距、圆点、图文间隔和单行文字高度。
+        static func tileHeight(iconSize: CGFloat, labelSize: CGFloat, showLabels: Bool) -> CGFloat {
+            let gap = Spacing.iconToLabel
+            let label = showLabels ? ceil(labelSize * 1.4) + gap : 0
+            return ceil(iconSize + 16 + runningDotDiameter + gap + label)
+        }
+
         static let newBadgeDiameter: CGFloat = 6
         static let runningDotDiameter: CGFloat = 4
         static let pageDotDiameter: CGFloat = 7

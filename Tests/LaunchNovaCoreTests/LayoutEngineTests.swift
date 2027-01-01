@@ -7,6 +7,43 @@ final class LayoutEngineTests: XCTestCase {
         AppRecord(path: "/Applications/\(name).app", name: name)
     }
 
+    func testBadgeLifetimeIgnoresRenamingAndExpiresOldMarkers() throws {
+        let a = makeApp("A"), b = makeApp("B")
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let week: TimeInterval = 7 * 86400
+        let legacy = AppCustomization(customName: "旧名称", isNew: true,
+                                      createdAt: now.addingTimeInterval(-week), updatedAt: now)
+        let original = Layout(pages: [[.app(a.id)]], customizations: [a.id: legacy])
+        let scanned = LayoutEngine.reconcile(original, installed: [a, b], capacity: 10, now: now)
+        XCTAssertFalse(scanned.isAppNew(a.id))
+        XCTAssertEqual(scanned.customizations[a.id]?.customName, "旧名称")
+        XCTAssertEqual(scanned.customizations[b.id]?.newBadgeAddedAt, now)
+        let renamed = LayoutEngine.setCustomName(scanned, appID: b.id, customName: "新名称",
+                                                 now: now.addingTimeInterval(week - 1))
+        XCTAssertTrue(renamed.expiredBadgeIDs(at: now.addingTimeInterval(week - 1)).isEmpty)
+        let end = LayoutEngine.reconcile(renamed, installed: [a, b], capacity: 10,
+                                         now: now.addingTimeInterval(week))
+        XCTAssertFalse(end.isAppNew(b.id))
+        XCTAssertEqual(end.customizations[b.id]?.customName, "新名称")
+        XCTAssertEqual(end.pages, scanned.pages)
+    }
+
+    func testUninstallersLoseOnlyBadgesAndRemainInLayout() {
+        let old = makeApp("Uninstall Resolve")
+        let others = [makeApp("Demo Uninstaller"), makeApp("卸载程序"),
+                      AppRecord(path: "/Applications/Uninstall Suite/Editor.app", name: "Editor")]
+        let original = Layout(pages: [[.app(old.id)]], customizations: [
+            old.id: AppCustomization(customIconFile: "keep.png", isNew: true)
+        ])
+        let result = LayoutEngine.reconcile(original, installed: [old] + others, capacity: 10)
+        XCTAssertEqual(result.allReferencedAppIDs(), Set(([old] + others).map(\.id)))
+        XCTAssertEqual(result.customizations[old.id]?.customIconFile, "keep.png")
+        XCTAssertFalse(result.isAppNew(old.id))
+        XCTAssertFalse(result.isAppNew(others[0].id))
+        XCTAssertFalse(result.isAppNew(others[1].id))
+        XCTAssertTrue(result.isAppNew(others[2].id))
+    }
+
     func testNewAppsReuseFoldersAndRespectManualMoves() throws {
         let a = makeApp("A"), b = makeApp("B")
         var c = makeApp("C"), d = makeApp("D")

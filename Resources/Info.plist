@@ -26,9 +26,9 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.9</string>
+    <string>1.0.10</string>
     <key>CFBundleVersion</key>
-    <string>10</string>
+    <string>11</string>
     <key>SUFeedURL</key>
     <string>https://github.com/llwmeme-ai/LaunchNova/releases/latest/download/appcast-arm64.xml</string>
     <key>LaunchNovaIntelFeedURL</key>

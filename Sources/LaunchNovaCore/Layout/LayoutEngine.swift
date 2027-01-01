@@ -158,6 +158,31 @@ public enum LayoutEngine {
         return normalize(result, capacity: capacity, now: now)
     }
 
+    /// 连续网格只交换可见格位，保留分页边界、隐藏项和文件夹内的原始数据。
+    public static func moveInContinuousGrid(
+        _ layout: Layout, id: String, toIndex target: Int, now: Date = Date()
+    ) -> Layout {
+        var slots: [(Int, Int)] = []
+        var items: [LayoutItem] = []
+        for (page, entries) in layout.pages.enumerated() {
+            for (index, item) in entries.enumerated() where !layout.isItemHidden(item) {
+                slots.append((page, index))
+                items.append(item)
+            }
+        }
+        guard let source = items.firstIndex(where: { $0.id == id }),
+              items.indices.contains(target), source != target else { return layout }
+        let moved = items.remove(at: source)
+        items.insert(moved, at: target)
+        var result = layout
+        for i in min(source, target)...max(source, target) {
+            let (page, index) = slots[i]
+            result.pages[page][index] = items[i]
+        }
+        result.updatedAt = now
+        return result
+    }
+
     /// 将拖拽项（应用或文件夹）放到目标条目上：
     /// - 目标是应用：在目标原位创建新文件夹，包含目标应用 + 拖拽项的所有应用
     /// - 目标是文件夹：把拖拽项的所有应用合并进该文件夹
@@ -469,6 +494,7 @@ public enum LayoutEngine {
                 if markNewAsBadge && !wasEmpty {
                     var custom = result.customizations[app.id] ?? AppCustomization(createdAt: now, updatedAt: now)
                     custom.isNew = true
+                    custom.newBadgeAddedAt = now
                     custom.updatedAt = now
                     result.customizations[app.id] = custom
                 }
@@ -497,6 +523,9 @@ public enum LayoutEngine {
             }
         }
 
+        // 已安装的卸载程序也可能带有旧版蓝点。只清标记，保留图标、分类和自定义内容。
+        let uninstallers = installed.compactMap { result.isAppNew($0.id) && $0.isUninstaller ? $0.id : nil }
+        result = clearNewBadges(result, appIDs: uninstallers + result.expiredBadgeIDs(at: now), now: now)
         return normalize(result, capacity: cap, now: now)
     }
 
@@ -548,19 +577,22 @@ public enum LayoutEngine {
         return normalize(result, capacity: capacity, now: now)
     }
 
-    /// 清除某个应用的“新安装”标记（通常在首次启动后调用）
-    public static func clearNewBadge(_ layout: Layout, appID: String, now: Date = Date()) -> Layout {
-        guard var custom = layout.customizations[appID], custom.isNew else { return layout }
+    /// 批量清除新应用标记，保留改名、隐藏状态及自定义图标。
+    public static func clearNewBadges(_ layout: Layout, appIDs: [String], now: Date = Date()) -> Layout {
         var result = layout
-        custom.isNew = false
-        custom.updatedAt = now
-        if custom.isEmpty {
-            result.customizations.removeValue(forKey: appID)
-        } else {
-            result.customizations[appID] = custom
+        for id in appIDs {
+            guard var custom = result.customizations[id], custom.isNew else { continue }
+            custom.isNew = false
+            custom.newBadgeAddedAt = nil
+            custom.updatedAt = now
+            result.customizations[id] = custom.isEmpty ? nil : custom
+            result.updatedAt = now
         }
-        result.updatedAt = now
         return result
+    }
+
+    public static func clearNewBadge(_ layout: Layout, appID: String, now: Date = Date()) -> Layout {
+        clearNewBadges(layout, appIDs: [appID], now: now)
     }
 
     /// 设置应用的自定义显示名称

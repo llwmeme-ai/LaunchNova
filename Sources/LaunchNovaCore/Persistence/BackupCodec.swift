@@ -25,6 +25,7 @@ public struct BackupPreferences: Codable, Equatable, Sendable {
     public var avoidNotchArea: Bool?
     public var folderHoverStyle: FolderHoverStyle?
     public var autoCategorizeNewApps: Bool?
+    public var showNewAppBadges: Bool?
 
     public init(
         displayMode: DisplayMode = .fullScreenPaged,
@@ -49,7 +50,8 @@ public struct BackupPreferences: Codable, Equatable, Sendable {
         hideDockWhenActive: Bool? = nil,
         avoidNotchArea: Bool? = nil,
         folderHoverStyle: FolderHoverStyle? = nil,
-        autoCategorizeNewApps: Bool? = nil
+        autoCategorizeNewApps: Bool? = nil,
+        showNewAppBadges: Bool? = nil
     ) {
         self.displayMode = displayMode
         self.rows = rows
@@ -74,6 +76,7 @@ public struct BackupPreferences: Codable, Equatable, Sendable {
         self.avoidNotchArea = avoidNotchArea
         self.folderHoverStyle = folderHoverStyle
         self.autoCategorizeNewApps = autoCategorizeNewApps
+        self.showNewAppBadges = showNewAppBadges
     }
 }
 

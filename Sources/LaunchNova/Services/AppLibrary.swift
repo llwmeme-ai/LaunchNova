@@ -34,6 +34,7 @@ final class AppLibrary {
     private let directoryWatcher = DirectoryWatcher()
     private var workspaceObservers: [NSObjectProtocol] = []
     private var rescanTask: Task<Void, Never>?
+    @ObservationIgnored private var badgeExpiryTask: Task<Void, Never>?
 
     init(preferences: PreferencesStore, persistence: PersistenceStore = PersistenceStore()) {
         self.preferences = preferences
@@ -89,7 +90,10 @@ final class AppLibrary {
         layout = newLayout
         layoutRevision += 1
         // 网格重排与文件夹移动不改变应用搜索词。
-        if customizationsChanged { rebuildSearchIndex() }
+        if customizationsChanged {
+            rebuildSearchIndex()
+            scheduleBadgeExpiry()
+        }
         try? persistence.saveLayout(newLayout)
     }
 
@@ -105,9 +109,43 @@ final class AppLibrary {
             usageStore.recordLaunch(appID: app.id)
             usageSnapshot = usageStore.allRecords()
         }
-        if layout.isAppNew(app.id) {
-            let updated = LayoutEngine.clearNewBadge(layout, appID: app.id)
-            commitLayout(updated)
+        if layout.isAppNew(app.id) { clearNewBadges([app.id]) }
+    }
+
+    func showsNewBadge(_ id: String) -> Bool {
+        preferences.showNewAppBadges && layout.isAppNew(id)
+    }
+
+    /// 蓝点不影响布局顺序和搜索结果，不重建索引或重置搜索选中项。
+    func clearNewBadges(_ ids: [String]) {
+        guard ids.contains(where: layout.isAppNew) else { return }
+        layout = LayoutEngine.clearNewBadges(layout, appIDs: ids)
+        try? persistence.saveLayout(layout)
+        scheduleBadgeExpiry()
+    }
+
+    func clearAllNewBadges() {
+        clearNewBadges(Array(layout.customizations.keys))
+    }
+
+    func clearFolderBadges(_ folderID: UUID) {
+        if let folder = layout.folder(withID: folderID) { clearNewBadges(folder.appIDs) }
+    }
+
+    /// 只为最近的到期时间安排一次唤醒。窗口持续打开或电脑休眠再唤醒时也会过期。
+    private func scheduleBadgeExpiry() {
+        badgeExpiryTask?.cancel()
+        guard let next = layout.customizations.values.compactMap(\.newBadgeExpiresAt).min() else {
+            badgeExpiryTask = nil
+            return
+        }
+        let delay = max(0.1, min(next.timeIntervalSinceNow, 7 * 24 * 60 * 60))
+        badgeExpiryTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self else { return }
+            let expired = self.layout.expiredBadgeIDs(at: Date())
+            if expired.isEmpty { self.scheduleBadgeExpiry() }
+            else { self.clearNewBadges(expired) }
         }
     }
 
@@ -137,6 +175,7 @@ final class AppLibrary {
     }
 
     func flushOnTerminate() {
+        badgeExpiryTask?.cancel()
         directoryWatcher.stop()
         usageStore.flush()
         try? persistence.saveLayout(layout)
@@ -169,6 +208,7 @@ final class AppLibrary {
             if persist { try? persistence.saveLayout(reconciled) }
         }
         layoutRevision += 1
+        if persist { scheduleBadgeExpiry() }
         rebuildSearchIndex()
     }
 

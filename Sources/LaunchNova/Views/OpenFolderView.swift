@@ -21,7 +21,9 @@ struct OpenFolderView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     private var visibleApps: [AppRecord] {
-        viewModel.library.layout.visibleAppIDs(in: folder)
+        // 拖动预览直接在当前宿主内更新，避免每经过一格就替换 NSHostingView 的根视图。
+        let displayed = viewModel.dragPreviewLayout?.folder(withID: folder.id) ?? folder
+        return viewModel.library.layout.visibleAppIDs(in: displayed)
             .compactMap { viewModel.library.appsByID[$0] }
     }
 
@@ -105,22 +107,24 @@ struct OpenFolderView: View {
                         columns: Array(repeating: column, count: columns),
                         spacing: FolderPanelMetrics.rowSpacing
                     ) {
-                        ForEach(apps, id: \.id) { app in
+                        ForEach(Array(apps.enumerated()), id: \.element.id) { index, app in
                             FolderInnerAppCell(
                                 app: app,
                                 folder: folder,
                                 metrics: metrics,
                                 visibleIDs: visibleIDs,
                                 scrollOffset: scrollOffset,
-                                liftOffset: liftedID == app.id ? drag?.folderTileOffset : nil,
+                                isLifted: liftedID == app.id,
                                 viewModel: viewModel,
                                 interaction: interaction
                             )
                             .frame(height: metrics.rowHeight)
+                            .modifier(ReorderMotion(index: index, columns: columns, step: metrics.step,
+                                                    lift: liftedID == app.id ? drag?.folderTileOffset : nil,
+                                                    speed: viewModel.preferences.animationSpeed,
+                                                    dragging: liftedID != nil && !viewModel.isSnapshotMode))
                         }
                     }
-                    .animation(DesignSystem.Motion.scaled(DesignSystem.Motion.quick, speed: viewModel.preferences.animationSpeed),
-                               value: visibleIDs)
                     .geometryGroup()
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, FolderPanelMetrics.gridInset)
@@ -189,7 +193,7 @@ private struct FolderInnerAppCell: View {
     let metrics: FolderPanelMetrics
     let visibleIDs: [String]
     let scrollOffset: FolderScrollOffset
-    let liftOffset: CGSize?
+    let isLifted: Bool
     let viewModel: LauncherViewModel
     let interaction: InteractionController
 
@@ -198,7 +202,6 @@ private struct FolderInnerAppCell: View {
 
     var body: some View {
         let layout = viewModel.library.layout
-        let isLifted = liftOffset != nil
         AppTileView(
             app: app,
             displayName: layout.displayName(for: app),
@@ -209,7 +212,7 @@ private struct FolderInnerAppCell: View {
             showLabel: viewModel.preferences.showLabels,
             hideLabelDuringDrag: isLifted,
             isRunning: viewModel.library.isRunning(app),
-            isNew: layout.isAppNew(app.id),
+            isNew: viewModel.library.showsNewBadge(app.id),
             isHovered: isHovered && viewModel.dragSession == nil,
             isPressed: false,
             isSelected: false,
@@ -217,14 +220,13 @@ private struct FolderInnerAppCell: View {
             isSnapshotMode: viewModel.isSnapshotMode,
             iconProvider: viewModel.library.iconProvider
         )
-        // 隐藏的原图标与浮层对齐，松手后从指针位置轻轻回到预留格。
-        .scaleEffect(isLifted ? 1.08 : 1)
-        .offset(liftOffset ?? .zero)
-        .animation(isLifted ? nil : DesignSystem.Motion.scaled(DesignSystem.Motion.quick, speed: viewModel.preferences.animationSpeed),
-                   value: isLifted)
-        .opacity(isLifted ? 0 : 1)
         .contentShape(Rectangle())
-        .onHover { isHovered = $0 }
+        .onHover { hovering in
+            isHovered = hovering
+            if hovering { interaction.trackBadgeHover(app.id, folderID: folder.id) }
+            else { interaction.cancelBadgeHover(for: app.id) }
+        }
+        .onDisappear { interaction.cancelBadgeHover(for: app.id) }
         .onTapGesture { interaction.activateTile(app) }
         .gesture(
             DragGesture(minimumDistance: 6, coordinateSpace: .named("launcherRoot"))
@@ -240,6 +242,9 @@ private struct FolderInnerAppCell: View {
         .modifier(EditableAppTile(app: app, interaction: interaction, lifted: isLifted))
         .contextMenu {
             Button(L("context.open")) { viewModel.launchApp(app) }
+            if viewModel.library.showsNewBadge(app.id) {
+                Button(L("context.clear_new_badge")) { viewModel.library.clearNewBadges([app.id]) }
+            }
             Button("移出文件夹") {
                 let updated = LayoutEngine.removeFromFolder(
                     viewModel.library.layout,

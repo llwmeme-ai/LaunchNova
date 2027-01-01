@@ -37,6 +37,17 @@ public struct AppRecord: Codable, Identifiable, Hashable, Sendable {
         self.isSystemApp = isSystemApp ?? normalizedPath.hasPrefix("/System/")
     }
 
+    /// 只检查应用自己的名称和包名，避免把卸载工具目录下的普通应用一并过滤。
+    public var isUninstaller: Bool {
+        let fileName = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
+        let names = [name, englishName ?? "", fileName, bundleID?.split(separator: ".").last.map(String.init) ?? ""]
+        return names.contains { text in
+            if text.contains("卸载") || text.contains("卸載") || text.contains("解除安裝") { return true }
+            let tokens = text.lowercased().split { !$0.isLetter && !$0.isNumber }
+            return tokens.contains("uninstall") || tokens.contains("uninstaller")
+        }
+    }
+
     /// 标准化路径（去掉末尾多余斜杠、解析相对段）
     public static func normalizePath(_ rawPath: String) -> String {
         let url = URL(fileURLWithPath: rawPath).standardizedFileURL
@@ -54,6 +65,12 @@ public struct AppCustomization: Codable, Hashable, Sendable {
     public var customIconFile: String?
     public var isHidden: Bool
     public var isNew: Bool
+    /// 独立记录发现时间，改名、隐藏和更换图标都不会延长蓝点的寿命。
+    public var newBadgeAddedAt: Date?
+    public var newBadgeExpiresAt: Date? {
+        guard isNew else { return nil }
+        return (newBadgeAddedAt ?? createdAt).addingTimeInterval(7 * 24 * 60 * 60)
+    }
     public var createdAt: Date
     public var updatedAt: Date
 

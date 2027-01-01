@@ -197,7 +197,7 @@ struct LauncherRootView: View {
                         DragOverlayView(
                             session: drag,
                             viewModel: viewModel,
-                            iconSize: metrics.effectiveIconSize
+                            iconSize: isScrollMode ? min(max(metrics.effectiveIconSize, 48), 92) : metrics.effectiveIconSize
                         )
                     }
 
@@ -301,7 +301,14 @@ struct LauncherRootView: View {
         let cols = max(3, viewModel.preferences.columns)
         let iconSize = min(max(metrics.effectiveIconSize, 48), 92)
         let inset = max(36, metrics.horizontalPadding * 0.72)
-        let labelMaxW = (metrics.containerSize.width - 2 * inset - 14 * CGFloat(cols - 1)) / CGFloat(cols) - 12
+        let spacing = ScrollGridMetrics.columnSpacing
+        let width = (metrics.containerSize.width - 2 * inset - spacing * CGFloat(cols - 1)) / CGFloat(cols)
+        let labelMaxW = width - 12
+        let cell = CGSize(width: width, height: DesignSystem.Metrics.tileHeight(
+            iconSize: iconSize, labelSize: metrics.labelFontSize, showLabels: viewModel.preferences.showLabels
+        ))
+        let step = CGSize(width: width + spacing, height: cell.height + ScrollGridMetrics.rowSpacing)
+        let drag = viewModel.dragSession
         let minContentHeight = max(200, metrics.gridRect.height)
 
         let gridBody = ZStack(alignment: .top) {
@@ -313,36 +320,51 @@ struct LauncherRootView: View {
                 }
 
             LazyVGrid(
-                columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: cols),
-                spacing: 24
+                columns: Array(repeating: GridItem(.flexible(), spacing: spacing), count: cols),
+                spacing: ScrollGridMetrics.rowSpacing
             ) {
-                ForEach(allItems, id: \.id) { item in
-                    switch item {
-                    case .app(let appID):
-                        if let app = viewModel.library.appsByID[appID] {
-                            ScrollableAppCell(
-                                app: app,
-                                itemID: item.id,
-                                iconSize: iconSize,
-                                labelMaxW: labelMaxW,
-                                isSnapshot: isSnapshot,
-                                viewModel: viewModel,
-                                interaction: interaction
-                            )
+                ForEach(Array(allItems.enumerated()), id: \.element.id) { index, item in
+                    let lift = drag.flatMap { session -> CGSize? in
+                        guard session.leadItemID == item.id, let grid = interaction.scrollGrid else { return nil }
+                        let center = grid.center(of: index)
+                        return CGSize(width: session.previewCenter.x - center.x, height: session.previewCenter.y - center.y)
+                    }
+                    ZStack {
+                        switch item {
+                        case .app(let appID):
+                            if let app = viewModel.library.appsByID[appID] {
+                                ScrollableAppCell(app: app, itemID: item.id, iconSize: iconSize,
+                                                  labelMaxW: labelMaxW, isSnapshot: isSnapshot,
+                                                  viewModel: viewModel, interaction: interaction)
+                            }
+                        case .folder(let folder):
+                            ScrollableFolderCell(folder: folder, interaction: interaction, itemID: item.id,
+                                                 iconSize: iconSize, labelMaxW: labelMaxW,
+                                                 isSnapshot: isSnapshot, viewModel: viewModel)
                         }
-
-                    case .folder(let folder):
-                        ScrollableFolderCell(
-                            folder: folder,
-                            interaction: interaction,
-                            itemID: item.id,
-                            iconSize: iconSize,
-                            labelMaxW: labelMaxW,
-                            isSnapshot: isSnapshot,
-                            viewModel: viewModel
-                        )
+                    }
+                    .frame(height: cell.height)
+                    .modifier(ReorderMotion(index: index, columns: cols, step: step, lift: lift,
+                                            speed: viewModel.preferences.animationSpeed,
+                                            dragging: drag != nil && !isSnapshot))
+                    .background {
+                        if item.folderValue != nil {
+                            GeometryReader { geo in
+                                let frame = geo.frame(in: .named("launcherRoot"))
+                                let icon = CGRect(x: frame.midX - iconSize / 2, y: frame.minY + 8,
+                                                  width: iconSize, height: iconSize)
+                                Color.clear.preference(key: ScrollFolderFrames.self, value: [item.id: icon])
+                            }
+                        }
                     }
                 }
+            }
+            .onGeometryChange(for: ScrollGridMetrics.self) { geo in
+                ScrollGridMetrics(origin: geo.frame(in: .named("launcherRoot")).origin, columns: cols,
+                                  cell: cell)
+            } action: { grid in
+                guard !isSnapshot else { return }
+                interaction.scrollGrid = grid
             }
             .padding(.horizontal, inset)
             .padding(.vertical, 12)
@@ -398,15 +420,20 @@ private struct ScrollableAppCell: View {
             labelFontSize: CGFloat(viewModel.preferences.labelFontSize),
             showLabel: viewModel.preferences.showLabels,
             isRunning: viewModel.library.isRunning(app),
-            isNew: layout.isAppNew(app.id),
-            isHovered: isHovered,
+            isNew: viewModel.library.showsNewBadge(app.id),
+            isHovered: isHovered && viewModel.dragSession == nil,
             isPressed: false,
             isSelected: viewModel.selectedItemIDs.contains(itemID),
             isFocused: false,
             isSnapshotMode: isSnapshot,
             iconProvider: viewModel.library.iconProvider
         )
-        .onHover { isHovered = $0 }
+        .onHover { hovering in
+            isHovered = hovering
+            if hovering { interaction.trackBadgeHover(app.id) }
+            else { interaction.cancelBadgeHover(for: app.id) }
+        }
+        .onDisappear { interaction.cancelBadgeHover(for: app.id) }
         .onTapGesture { interaction.activateTile(app) }
         .gesture(
             DragGesture(minimumDistance: 8, coordinateSpace: .named("launcherRoot"))
@@ -417,7 +444,6 @@ private struct ScrollableAppCell: View {
                 }
                 .onEnded { _ in dragStarted = false }
         )
-        .opacity(viewModel.dragSession?.leadItemID == itemID ? 0.22 : 1)
         .modifier(EditableAppTile(app: app, interaction: interaction,
                                   lifted: viewModel.dragSession?.leadItemID == itemID))
         .overlay {
@@ -455,10 +481,7 @@ private struct ScrollableFolderCell: View {
         .background(
             GeometryReader { tileGeo in
                 let frame = tileGeo.frame(in: .named("launcherRoot"))
-                let icon = CGRect(x: frame.midX - iconSize / 2, y: frame.minY + 8,
-                                  width: iconSize, height: iconSize)
                 Color.clear
-                    .preference(key: ScrollFolderFrames.self, value: [itemID: icon])
                     .onAppear {
                         tileCenterInRoot = CGPoint(x: frame.midX, y: frame.midY)
                     }

@@ -153,6 +153,65 @@ final class LauncherRegressionTests: XCTestCase {
     }
 
     @MainActor
+    func testHoverReadsOnlyTheLastVisibleBadgeAndKeepsSearchSelection() async throws {
+        let model = try makeModel(count: 1)
+        let controller = InteractionController(viewModel: model)
+        let a = AppRecord(path: "/DemoA.app", name: "DemoA")
+        let b = AppRecord(path: "/DemoB.app", name: "DemoB")
+        model.library.applyScannedApps(model.library.allApps + [a, b], markNewAsBadge: true)
+        model.isPresented = true
+        model.searchQuery = "Demo"
+        model.selectedSearchIndex = 1
+        let revision = model.library.layoutRevision
+        controller.trackBadgeHover(a.id, searching: true)
+        controller.cancelBadgeHover(for: a.id)
+        controller.trackBadgeHover(b.id, searching: true)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertTrue(model.library.layout.isAppNew(b.id))
+        controller.trackBadgeHover(b.id, searching: true)
+        try await Task.sleep(for: .milliseconds(480))
+        let saved = try XCTUnwrap(model.library.persistence.loadLayout())
+        XCTAssertTrue(saved.isAppNew(a.id))
+        XCTAssertFalse(saved.isAppNew(b.id))
+        XCTAssertEqual(model.library.layoutRevision, revision)
+        XCTAssertEqual(model.selectedSearchIndex, 1)
+        XCTAssertFalse(model.canUndo)
+    }
+
+    @MainActor
+    func testBadgeVisibilityFolderClearingAndLayoutUndo() async throws {
+        let model = try makeModel(count: 1)
+        let library = model.library
+        let a = AppRecord(path: "/DemoA.app", name: "DemoA")
+        let b = AppRecord(path: "/DemoB.app", name: "DemoB")
+        library.applyScannedApps(library.allApps + [a, b], markNewAsBadge: true)
+        XCTAssertTrue(library.showsNewBadge(a.id))
+        model.preferences.showNewAppBadges = false
+        XCTAssertFalse(library.showsNewBadge(a.id))
+        XCTAssertTrue(library.layout.isAppNew(a.id))
+        model.preferences.showNewAppBadges = true
+        // 布局 JSON 使用秒精度的 ISO 8601 时间。
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        let folder = Folder(name: "工具", appIDs: [a.id], createdAt: date, updatedAt: date)
+        var layout = library.layout
+        layout.pages[0][1] = .folder(folder)
+        model.applyLayoutChange(layout)
+        library.clearFolderBadges(folder.id)
+        XCTAssertFalse(library.showsNewBadge(a.id))
+        XCTAssertTrue(library.showsNewBadge(b.id))
+        model.undo()
+        XCTAssertFalse(library.layout.isAppNew(a.id))
+        library.clearAllNewBadges()
+        model.redo()
+        XCTAssertFalse(library.layout.isAppNew(b.id))
+        XCTAssertEqual(library.layout.pages, layout.pages)
+        let saved = try XCTUnwrap(library.persistence.loadLayout())
+        XCTAssertEqual(saved.pages, layout.pages)
+        XCTAssertFalse(saved.isAppNew(a.id))
+        XCTAssertFalse(saved.isAppNew(b.id))
+    }
+
+    @MainActor
     func testBackupAppearanceAndLegacyDefaults() async throws {
         let prefs = try makeModel().preferences
         XCTAssertEqual(prefs.labelFontSize, 14)
@@ -161,8 +220,11 @@ final class LauncherRegressionTests: XCTestCase {
         prefs.hideDockWhenActive = true
         prefs.avoidNotchArea = false
         prefs.autoCategorizeNewApps = true
+        XCTAssertTrue(prefs.showNewAppBadges)
+        prefs.showNewAppBadges = false
         let backup = LaunchNovaBackup(layout: Layout(), preferences: prefs.toBackupPreferences())
         prefs.autoCategorizeNewApps = false
+        prefs.showNewAppBadges = true
         let data = try BackupCodec.encode(backup)
         prefs.animationSpeed = 1
         prefs.hideDockWhenActive = false
@@ -171,6 +233,7 @@ final class LauncherRegressionTests: XCTestCase {
         XCTAssertEqual(prefs.labelFontSize, 17)
         XCTAssertEqual(prefs.animationSpeed, 1.6)
         XCTAssertTrue(prefs.autoCategorizeNewApps)
+        XCTAssertFalse(prefs.showNewAppBadges)
         XCTAssertTrue(prefs.hideDockWhenActive)
         XCTAssertFalse(prefs.avoidNotchArea)
         let legacy = LaunchNovaBackup(layout: Layout(), preferences: BackupPreferences(labelFontSize: 13))
@@ -179,6 +242,7 @@ final class LauncherRegressionTests: XCTestCase {
         XCTAssertEqual(prefs.labelFontSize, 13)
         XCTAssertEqual(prefs.animationSpeed, 1.6)
         XCTAssertTrue(prefs.autoCategorizeNewApps)
+        XCTAssertFalse(prefs.showNewAppBadges)
         XCTAssertTrue(prefs.hideDockWhenActive)
         XCTAssertFalse(prefs.avoidNotchArea)
     }

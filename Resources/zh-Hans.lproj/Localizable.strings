@@ -49,6 +49,9 @@
 "sort.category" = "分类";
 "sort.ascending" = "升序";
 "sort.descending" = "降序";
+"sort.new_apps" = "新安装的应用";
+"sort.show_new_badges" = "显示新安装应用蓝点";
+"sort.clear_new_badges" = "清除所有新应用标记";
 "sort.auto_categorize_new_apps" = "新安装的应用自动归类";
 
 /* 文件夹位置 */
@@ -75,6 +78,8 @@
 "folder_hover.soft_glow" = "柔光";
 
 /* 右键菜单 */
+"context.clear_new_badge" = "清除新应用标记";
+"context.clear_folder_badges" = "清除文件夹内所有新应用标记";
 "context.open" = "打开";
 "context.show_in_finder" = "在访达中显示";
 "context.get_info" = "显示简介";

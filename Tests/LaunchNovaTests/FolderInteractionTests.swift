@@ -551,4 +551,114 @@ final class FolderInteractionTests: XCTestCase {
         XCTAssertNil(model.dragSession)
         XCTAssertEqual(model.library.layout, initial)
     }
+
+    @MainActor
+    func testCrossedTilesSlideBeforeReleaseAndReverseWithoutSaving() async throws {
+        let controller = try makeController()
+        let model = controller.viewModel
+        model.dismissOpenFolderImmediately()
+        let initial = Layout(pages: [[.app("A"), .app("B"), .app("C"), .app("D")]])
+        model.library.commitLayout(initial)
+        let grid = controller.currentMetrics
+        let start = grid.iconCenter(forIndex: 0)
+        controller.handleMouseDown(at: start, modifiers: [])
+        controller.handleMouseDragged(at: grid.iconCenter(forIndex: 3), modifiers: [])
+        XCTAssertEqual(model.displayPages[0], [.app("B"), .app("C"), .app("A"), .app("D")])
+        XCTAssertNil(model.dragSession?.dropFolderTargetID)
+        let back = grid.iconCenter(forIndex: 0).applying(.init(translationX: -45, y: 0))
+        controller.handleMouseDragged(at: back, modifiers: [])
+        XCTAssertEqual(model.displayPages, initial.pages)
+        controller.handleMouseUp(at: start, modifiers: [])
+        XCTAssertFalse(model.canUndo)
+        XCTAssertEqual(model.library.persistence.loadLayout()?.pages, initial.pages)
+    }
+
+    @MainActor
+    func testSmallContinuousPointerMovementsDontPostponePreview() async throws {
+        let controller = try makeController()
+        let model = controller.viewModel
+        model.dismissOpenFolderImmediately()
+        let original = Layout(pages: [[.app("A"), .app("B"), .app("C")]])
+        model.library.commitLayout(original)
+        let grid = controller.currentMetrics
+        let start = grid.iconCenter(forIndex: 0)
+        controller.handleMouseDown(at: start, modifiers: [])
+        let next = grid.iconCenter(forIndex: 1)
+        for offset in 0..<10 {
+            let point = CGPoint(x: next.x - 62 + CGFloat(offset), y: next.y)
+            controller.handleMouseDragged(at: point, modifiers: [])
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        XCTAssertEqual(model.displayPages[0], [.app("B"), .app("A"), .app("C")])
+        XCTAssertEqual(model.library.layout.pages, original.pages)
+        controller.cancelPointerInteraction()
+        XCTAssertEqual(model.displayPages, original.pages)
+        XCTAssertFalse(model.canUndo)
+    }
+
+    @MainActor
+    func testScrolledGridReorderPreservesSparsePagesHiddenItemsAndUndo() async throws {
+        for mode in [DisplayMode.window, .fullScreenScroll] {
+            let controller = try makeController(mode: mode)
+            let model = controller.viewModel
+            model.dismissOpenFolderImmediately()
+            let layout = Layout(pages: [[.app("A"), .app("H"), .app("B")],
+                                        [.app("C"), .app("D"), .app("E")]])
+            let original = LayoutEngine.setHidden(layout, appIDs: ["H"], hidden: true, capacity: 35)
+            model.library.commitLayout(original)
+            let grid = ScrollGridMetrics(origin: CGPoint(x: 80, y: 58), columns: 3,
+                                         cell: CGSize(width: 160, height: 130))
+            controller.scrollGrid = grid
+            let start = grid.center(of: 0)
+            let end = grid.center(of: 4)
+            controller.beginScrollableAppDrag(appID: "A", from: start, at: end)
+            XCTAssertEqual(model.displayPages, [[.app("B"), .app("C")], [.app("D"), .app("E"), .app("A")]])
+            XCTAssertEqual(model.dragPreviewLayout?.pages[0][1], .app("H"))
+            XCTAssertEqual(model.library.layout, original)
+            controller.handleMouseDragged(at: start, modifiers: [])
+            XCTAssertEqual(model.dragPreviewLayout?.pages, original.pages)
+            controller.handleMouseUp(at: end, modifiers: [])
+            XCTAssertEqual(model.library.layout.pages[1].last, .app("A"))
+            XCTAssertEqual(model.undoStack, [original])
+            model.undo()
+            XCTAssertEqual(model.library.layout, original)
+        }
+    }
+
+    func testSlotTravelMovesHorizontallyAndWrapsOnlyAtRowEdges() {
+        let step = CGSize(width: 160, height: 135)
+        let left = SlotTravel(destination: 1, columns: 4, step: step, slot: 1.75)
+        let right = SlotTravel(destination: 2, columns: 4, step: step, slot: 1.25)
+        XCTAssertEqual(left.translation, CGSize(width: 120, height: 0))
+        XCTAssertEqual(right.translation, CGSize(width: -120, height: 0))
+        XCTAssertEqual(left.opacity, 1)
+        var wrapped = SlotTravel(destination: 3, columns: 4, step: step, slot: 4)
+        XCTAssertEqual(wrapped.translation, CGSize(width: -480, height: 135))
+        wrapped.animatableData = 3.5
+        XCTAssertEqual(wrapped.opacity, 0)
+        wrapped.animatableData = 3.25
+        XCTAssertEqual(wrapped.translation, CGSize(width: 40, height: 0))
+        wrapped.animatableData = 3
+        XCTAssertEqual(wrapped.translation, .zero)
+        XCTAssertEqual(wrapped.opacity, 1)
+    }
+
+    @MainActor
+    func testFolderBoundaryDoesNotFlickerAndReleaseUsesExactSlot() throws {
+        let controller = try makeController()
+        let model = controller.viewModel
+        let metrics = panel(2)
+        let start = metrics.center(of: 0, scrollOffset: 0)
+        let boundary = start.x + metrics.step.width / 2
+        func point(_ dx: CGFloat) -> CGPoint { CGPoint(x: boundary + dx, y: start.y) }
+        controller.beginFolderDrag(appID: "A", folderID: source.id, from: start, at: point(2),
+                                   metrics: metrics, visibleIDs: source.appIDs, scrollOffset: 0)
+        XCTAssertNil(model.dragPreviewLayout)
+        controller.handleMouseDragged(at: point(9), modifiers: [])
+        controller.handleMouseDragged(at: point(-2), modifiers: [])
+        XCTAssertEqual(model.dragSession?.folder?.targetIndex, 1)
+        controller.handleMouseUp(at: point(-2), modifiers: [])
+        XCTAssertEqual(model.displayedFolder(withID: source.id)?.appIDs, ["A", "B"])
+        XCTAssertFalse(model.canUndo)
+    }
 }

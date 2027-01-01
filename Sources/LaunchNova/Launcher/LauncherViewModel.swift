@@ -446,18 +446,26 @@ final class LauncherViewModel {
     func undo() {
         guard let previous = undoStack.popLast() else { return }
         redoStack.append(library.layout)
-        commitLayout(previous)
+        commitLayout(previous, restoringHistory: true)
         showToast(L("common.undo"))
     }
 
     func redo() {
         guard let next = redoStack.popLast() else { return }
         undoStack.append(library.layout)
-        commitLayout(next)
+        commitLayout(next, restoringHistory: true)
         showToast(L("common.redo"))
     }
 
-    private func commitLayout(_ layout: Layout) {
+    private func commitLayout(_ incoming: Layout, restoringHistory: Bool = false) {
+        var layout = incoming
+        // 旧的撤销记录和拖动预览可能早于蓝点清除，不能把已读标记带回来。
+        if restoringHistory || dragSession != nil {
+            let cleared = incoming.customizations.compactMap { id, custom in
+                custom.isNew && !library.layout.isAppNew(id) ? id : nil
+            }
+            layout = LayoutEngine.clearNewBadges(incoming, appIDs: cleared)
+        }
         // 历史布局可能来自容量更大的网格。
         let capacity = preferences.pageCapacity
         let overflow = layout.pages.indices.contains { layout.visibleItems(onPage: $0).count > capacity }

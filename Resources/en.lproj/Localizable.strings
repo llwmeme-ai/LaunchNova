@@ -49,6 +49,9 @@
 "sort.category" = "Category";
 "sort.ascending" = "Ascending";
 "sort.descending" = "Descending";
+"sort.new_apps" = "Newly Installed Apps";
+"sort.show_new_badges" = "Show blue dots for new apps";
+"sort.clear_new_badges" = "Clear All New App Badges";
 "sort.auto_categorize_new_apps" = "Automatically categorize new apps";
 
 /* Folder Placement */
@@ -75,6 +78,8 @@
 "folder_hover.soft_glow" = "Soft Glow";
 
 /* Context Menu */
+"context.clear_new_badge" = "Clear New App Badge";
+"context.clear_folder_badges" = "Clear All New App Badges in Folder";
 "context.open" = "Open";
 "context.show_in_finder" = "Show in Finder";
 "context.get_info" = "Get Info";
