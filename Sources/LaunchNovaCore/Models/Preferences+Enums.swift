@@ -30,6 +30,13 @@ public enum FolderPlacement: String, Codable, CaseIterable, Sendable {
     case mixed
 }
 
+/// 启动台中未展开的文件夹图标悬停效果
+public enum FolderHoverStyle: String, Codable, CaseIterable, Sendable {
+    case minimal
+    case layered
+    case softGlow
+}
+
 /// 背景样式枚举
 public enum BackgroundStyle: String, Codable, CaseIterable, Sendable {
     case blurredWallpaper
@@ -86,6 +93,7 @@ public enum PrefKey: String, CaseIterable, Sendable {
     case dimAmount = "ln.dimAmount"
     case customBackgroundPath = "ln.customBackgroundPath"
     case showFrequentRow = "ln.showFrequentRow"
+    case folderHoverStyle = "ln.folderHoverStyle"
     case animationSpeed = "ln.animationSpeed"
     case sortMode = "ln.sortMode"
     case sortDirection = "ln.sortDirection"

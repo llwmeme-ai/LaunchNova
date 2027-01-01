@@ -23,6 +23,7 @@ public struct BackupPreferences: Codable, Equatable, Sendable {
     public var animationSpeed: Double?
     public var hideDockWhenActive: Bool?
     public var avoidNotchArea: Bool?
+    public var folderHoverStyle: FolderHoverStyle?
 
     public init(
         displayMode: DisplayMode = .fullScreenPaged,
@@ -45,7 +46,8 @@ public struct BackupPreferences: Codable, Equatable, Sendable {
         showHiddenInSearch: Bool = false,
         animationSpeed: Double? = nil,
         hideDockWhenActive: Bool? = nil,
-        avoidNotchArea: Bool? = nil
+        avoidNotchArea: Bool? = nil,
+        folderHoverStyle: FolderHoverStyle? = nil
     ) {
         self.displayMode = displayMode
         self.rows = rows
@@ -68,6 +70,7 @@ public struct BackupPreferences: Codable, Equatable, Sendable {
         self.animationSpeed = animationSpeed
         self.hideDockWhenActive = hideDockWhenActive
         self.avoidNotchArea = avoidNotchArea
+        self.folderHoverStyle = folderHoverStyle
     }
 }
 

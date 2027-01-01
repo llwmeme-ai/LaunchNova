@@ -66,6 +66,9 @@ final class PreferencesStore {
     var showFrequentRow: Bool {
         didSet { defaults.set(showFrequentRow, forKey: PrefKey.showFrequentRow.rawValue) }
     }
+    var folderHoverStyle: FolderHoverStyle {
+        didSet { defaults.set(folderHoverStyle.rawValue, forKey: PrefKey.folderHoverStyle.rawValue) }
+    }
     var animationSpeed: Double {
         didSet {
             let clamped = min(max(animationSpeed, 0.5), 2.0)
@@ -184,6 +187,8 @@ final class PreferencesStore {
         self.dimAmount = defaults.object(forKey: PrefKey.dimAmount.rawValue) as? Double ?? 0.25
         self.customBackgroundPath = defaults.string(forKey: PrefKey.customBackgroundPath.rawValue) ?? ""
         self.showFrequentRow = defaults.object(forKey: PrefKey.showFrequentRow.rawValue) as? Bool ?? false
+        let hoverRaw = defaults.string(forKey: PrefKey.folderHoverStyle.rawValue)
+        self.folderHoverStyle = hoverRaw.flatMap(FolderHoverStyle.init(rawValue:)) ?? .layered
         self.animationSpeed = defaults.object(forKey: PrefKey.animationSpeed.rawValue) as? Double ?? 1.0
 
         let sortRaw = defaults.string(forKey: PrefKey.sortMode.rawValue)
@@ -256,7 +261,8 @@ final class PreferencesStore {
             showHiddenInSearch: showHiddenInSearch,
             animationSpeed: animationSpeed,
             hideDockWhenActive: hideDockWhenActive,
-            avoidNotchArea: avoidNotchArea
+            avoidNotchArea: avoidNotchArea,
+            folderHoverStyle: folderHoverStyle
         )
     }
 
@@ -282,5 +288,6 @@ final class PreferencesStore {
         if let speed = backup.animationSpeed { animationSpeed = speed }
         if let hide = backup.hideDockWhenActive { hideDockWhenActive = hide }
         if let avoid = backup.avoidNotchArea { avoidNotchArea = avoid }
+        if let style = backup.folderHoverStyle { folderHoverStyle = style }
     }
 }

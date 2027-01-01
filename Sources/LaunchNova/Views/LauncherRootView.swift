@@ -438,23 +438,19 @@ private struct ScrollableFolderCell: View {
 
     @State private var isHovered: Bool = false
     @State private var tileCenterInRoot: CGPoint?
+    @GestureState private var isPressed = false
 
     var body: some View {
-        let layout = viewModel.library.layout
         FolderTileView(
             folder: folder,
-            appsByID: viewModel.library.appsByID,
-            customizations: layout.customizations,
+            library: viewModel.library,
             iconSize: iconSize,
             maxLabelWidth: labelMaxW,
-            labelFontSize: CGFloat(viewModel.preferences.labelFontSize),
-            showLabel: viewModel.preferences.showLabels,
-            isHovered: isHovered,
-            isPressed: false,
+            isHovered: isHovered && viewModel.dragSession == nil,
+            isPressed: isPressed && viewModel.dragSession == nil,
             isSelected: viewModel.selectedItemIDs.contains(itemID),
             isDropTarget: viewModel.dragSession?.dropFolderTargetID == itemID,
-            isSnapshotMode: isSnapshot,
-            iconProvider: viewModel.library.iconProvider
+            isSnapshotMode: isSnapshot
         )
         .background(
             GeometryReader { tileGeo in
@@ -475,6 +471,13 @@ private struct ScrollableFolderCell: View {
         .onTapGesture {
             viewModel.openFolder(folder.id, from: tileCenterInRoot)
         }
+        // 只读取按压状态，点击和滚动仍由原手势处理。
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                .updating($isPressed) { value, pressed, _ in
+                    pressed = hypot(value.translation.width, value.translation.height) < 8
+                }
+        )
         .overlay {
             if !isSnapshot { ItemMenuOverlay(item: .folder(folder), interaction: interaction) }
         }
@@ -493,21 +496,18 @@ private struct PagedGrid: View {
         let current = min(max(0, viewModel.currentPage), max(0, total - 1))
         let range = PageWindow.indices(current: current, count: total)
 
-        // 间距为零，保留每个文件夹独立的连续圆角与玻璃边缘。
-        GlassEffectContainer(spacing: 0) {
-            ZStack(alignment: .topLeading) {
-                ForEach(range, id: \.self) { pageIdx in
-                    let offsetX = CGFloat(pageIdx - current) * metrics.containerSize.width
-                    PageView(
-                        items: pages.indices.contains(pageIdx) ? pages[pageIdx] : [],
-                        metrics: metrics,
-                        viewModel: viewModel,
-                        isSnapshotMode: isSnapshot
-                    )
-                    .geometryGroup()
-                    .accessibilityHidden(pageIdx != current)
-                    .offset(x: offsetX)
-                }
+        ZStack(alignment: .topLeading) {
+            ForEach(range, id: \.self) { pageIdx in
+                let offsetX = CGFloat(pageIdx - current) * metrics.containerSize.width
+                PageView(
+                    items: pages.indices.contains(pageIdx) ? pages[pageIdx] : [],
+                    metrics: metrics,
+                    viewModel: viewModel,
+                    isSnapshotMode: isSnapshot
+                )
+                .geometryGroup()
+                .accessibilityHidden(pageIdx != current)
+                .offset(x: offsetX)
             }
         }
         .geometryGroup()

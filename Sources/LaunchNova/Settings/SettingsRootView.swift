@@ -252,6 +252,15 @@ struct SettingsRootView: View {
                             .frame(width: 42, alignment: .trailing)
                     }
 
+                    Picker(L("folder_hover.title"), selection: Binding(
+                        get: { viewModel.preferences.folderHoverStyle },
+                        set: { viewModel.preferences.folderHoverStyle = $0 }
+                    )) {
+                        Text(L("folder_hover.minimal")).tag(FolderHoverStyle.minimal)
+                        Text(L("folder_hover.layered")).tag(FolderHoverStyle.layered)
+                        Text(L("folder_hover.soft_glow")).tag(FolderHoverStyle.softGlow)
+                    }
+
                     HStack {
                         Text("动画速度")
                         Slider(value: Binding(
@@ -293,6 +302,8 @@ struct SettingsRootView: View {
                         .frame(width: 210, height: 52)
                         .background(DesignSystem.Palette.windowGradient, in: RoundedRectangle(cornerRadius: 12))
                 }
+
+                FolderHoverPreview(viewModel: viewModel)
 
                 Spacer()
             }
@@ -631,6 +642,36 @@ struct SettingsRootView: View {
         panel.allowsMultipleSelection = false
         if panel.runModal() == .OK, let url = panel.url {
             viewModel.preferences.customBackgroundPath = url.path
+        }
+    }
+}
+
+/// 优先预览本页的文件夹。没有文件夹时只借用可见图标，不写入布局。
+private struct FolderHoverPreview: View {
+    let viewModel: LauncherViewModel
+    @State private var isHovered = false
+
+    var body: some View {
+        let items = viewModel.appearancePreviewItems
+        let folder = items.compactMap(\.folderValue).max { $0.appIDs.count < $1.appIDs.count }
+        let ids = folder?.appIDs ?? Array(items.compactMap(\.appIDValue).prefix(9))
+        if !ids.isEmpty {
+            FolderIconView(
+                appIDs: ids,
+                colorHex: folder?.colorHex,
+                library: viewModel.library,
+                iconSize: 88,
+                isHovered: isHovered,
+                isPressed: false,
+                isDropTarget: false,
+                isSnapshotMode: false
+            )
+            .contentShape(Rectangle())
+            .onHover { isHovered = $0 }
+            .frame(width: 210, height: 120)
+            .background(DesignSystem.Palette.windowGradient, in: RoundedRectangle(cornerRadius: 12))
+            .environment(\.colorScheme, .dark)
+            .accessibilityHidden(true)
         }
     }
 }

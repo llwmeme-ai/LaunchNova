@@ -67,6 +67,12 @@
 "background.solid" = "Solid Dim";
 "background.custom_image" = "Custom Image";
 
+/* 文件夹悬停效果 */
+"folder_hover.title" = "Folder Hover Effect";
+"folder_hover.minimal" = "Minimal";
+"folder_hover.layered" = "Layered Lift";
+"folder_hover.soft_glow" = "Soft Glow";
+
 /* Context Menu */
 "context.open" = "Open";
 "context.show_in_finder" = "Show in Finder";

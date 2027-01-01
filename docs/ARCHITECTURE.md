@@ -5,7 +5,7 @@
 LaunchNova 分为独立的 Swift 核心库与 macOS 应用，只有应用目标依赖 Sparkle。
 
 1. **`LaunchNovaCore`（纯逻辑库，全量可单元测试）**
-   - `Models/`：`AppRecord`、`AppCustomization`、`Folder`、`LayoutItem`、`Layout` 与全部设置枚举（`DisplayMode`、`SortMode`、`FolderPlacement`、`BackgroundStyle`、`TargetScreen`、`HotCorner`、`IdleReturnDelay`、`PrefKey`）。
+   - `Models/`：`AppRecord`、`AppCustomization`、`Folder`、`LayoutItem`、`Layout` 与全部设置枚举（`DisplayMode`、`SortMode`、`FolderPlacement`、`FolderHoverStyle`、`BackgroundStyle`、`TargetScreen`、`HotCorner`、`IdleReturnDelay`、`PrefKey`）。
    - `Layout/`：纯函数布局引擎 `LayoutEngine`（溢出级联、多选跨页移动、建/合并/解散文件夹、隐藏索引映射、应用对账、紧凑整理）、网格度量 `GridMetrics`、6 维排序计算 `SortEngine`。
    - `Search/`：`PinyinTransformer`（基于 `CFStringTransform` 的全拼与首字母提取，支持英文驼峰拆分）与预建索引 `SearchIndex`（精确/前缀/词前缀/首字母/包含/模糊子序列多级打分 + 使用频次加权）。
    - `Scan/`：`AppScanner`（标准目录 + 1 层子目录扫描，排除后台应用与自身）、`DirectoryWatcher`（FSEvents 1 秒聚合监听）、`CategoryMapper`（Apple 分类到中文文件夹映射与智能分类预览）。
@@ -80,6 +80,8 @@ LaunchNova 分为独立的 Swift 核心库与 macOS 应用，只有应用目标�
 
 ## 六、文件夹动画与滚动
 
+- 分页、滚动、窗口和外观设置中的文件夹预览共用 `FolderIconView`。收起的文件夹使用独立无描边磨砂底板，九宫格单独合成。极简缩放整体，分层悬浮只缩放九宫格并增强投影，柔光只提亮底板。悬停过渡默认 200 毫秒，跟随动画速度设置。拖入高亮和按压优先于普通悬停，名称与命中区域不参与缩放。
+- `PreferencesStore` 通过 `ln.folderHoverStyle` 保存选择，未设置或值无效时采用 `layered`。备份中的 `folderHoverStyle` 为可选字段，导入旧备份时不会覆盖本机选择。设置预览只使用当前展示页的可见内容，不创建实际文件夹。
 - 分页模式在按下文件夹图标时预排首屏。松手前不接收面板事件，也不暴露辅助功能元素。取消、拖动或进入编辑模式时撤销预备状态。其他入口在视图挂载后启动动画。
 - `FolderAnimationHost` 在独立宿主视图外层合成缩放、位移和透明度，按屏幕刷新率请求动画帧率。面板从图标中心以 18% 比例展开，按原有弹簧参数和用户速度设置收起。动画结束后释放临时绘制缓存。
 - 主网格按图标合并绘制，分页容器统一跟随输入位移，最多保留相邻三页。文件夹滚动位置由滚动容器维护，拖动开始和边缘自动滚动时读取最新偏移。

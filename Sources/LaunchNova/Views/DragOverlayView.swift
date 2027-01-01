@@ -67,17 +67,13 @@ struct DragOverlayView: View {
             case .folder(let folder):
                 FolderTileView(
                     folder: folder,
-                    appsByID: viewModel.library.appsByID,
-                    customizations: layout.customizations,
+                    library: viewModel.library,
                     iconSize: iconSize,
-                    labelFontSize: CGFloat(viewModel.preferences.labelFontSize),
-                    showLabel: viewModel.preferences.showLabels,
                     isHovered: false,
                     isPressed: false,
                     isSelected: false,
                     isDropTarget: false,
-                    isSnapshotMode: false,
-                    iconProvider: viewModel.library.iconProvider
+                    isSnapshotMode: false
                 )
             }
         }

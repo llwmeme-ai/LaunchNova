@@ -67,6 +67,12 @@
 "background.solid" = "纯色暗幕";
 "background.custom_image" = "自定义图片";
 
+/* 文件夹悬停效果 */
+"folder_hover.title" = "文件夹悬停效果";
+"folder_hover.minimal" = "极简";
+"folder_hover.layered" = "分层悬浮";
+"folder_hover.soft_glow" = "柔光";
+
 /* 右键菜单 */
 "context.open" = "打开";
 "context.show_in_finder" = "在访达中显示";

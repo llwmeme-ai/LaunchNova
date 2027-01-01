@@ -84,18 +84,14 @@ struct PageView: View {
         case .folder(let folder):
             FolderTileView(
                 folder: folder,
-                appsByID: viewModel.library.appsByID,
-                customizations: layout.customizations,
+                library: viewModel.library,
                 iconSize: iconSize,
                 maxLabelWidth: labelMaxW,
-                labelFontSize: labelFontSize,
-                showLabel: showLabels,
-                isHovered: viewModel.hoveredItemID == item.id,
+                isHovered: viewModel.hoveredItemID == item.id && viewModel.dragSession == nil,
                 isPressed: viewModel.pressedItemID == item.id,
                 isSelected: viewModel.selectedItemIDs.contains(item.id),
                 isDropTarget: isDropTarget,
-                isSnapshotMode: isSnapshotMode,
-                iconProvider: viewModel.library.iconProvider
+                isSnapshotMode: isSnapshotMode
             )
         }
     }
